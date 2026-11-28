@@ -829,3 +829,96 @@ describe('useSlashCommands - /highlight 高亮块', () => {
     expect(updateBlockFormat).not.toHaveBeenCalled()
   })
 })
+
+describe('useSlashCommands - /divider', () => {
+  const dividerCommand = commands.find(c => c.id === 'divider')!
+
+  function makeEditor(text: string) {
+    const chain = {
+      deleteRange: vi.fn().mockReturnThis(),
+      focus: vi.fn().mockReturnThis(),
+      run: vi.fn(),
+    }
+    return { chain: vi.fn(() => chain), getText: vi.fn(() => text) }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('命令已注册，含 /分割线 别名', () => {
+    expect(dividerCommand).toBeDefined()
+    expect(dividerCommand.alias).toContain('分割线')
+  })
+
+  it('空块就地转 divider，并退出编辑态（它没有编辑器）', async () => {
+    const updateBlockContent = vi.fn().mockResolvedValue(undefined)
+    const updateBlockType = vi.fn().mockResolvedValue(undefined)
+    const deactivateBlock = vi.fn()
+    vi.mocked(useBlockStore).mockReturnValue({
+      getBlock: vi.fn(() => ({ id: 'b1', pageId: 'p1', parentId: 'parent', content: '' })),
+      getChildren: vi.fn(() => []),
+      updateBlockContent,
+      updateBlockType,
+    } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock, blockModalBlockId: null } as any)
+
+    await (dividerCommand.action as any)({
+      editor: makeEditor(''),
+      range: { from: 1, to: 1 },
+      blockId: 'b1',
+    })
+
+    expect(updateBlockContent).toHaveBeenCalledWith('b1', '')
+    expect(updateBlockType).toHaveBeenCalledWith('b1', 'divider')
+    expect(deactivateBlock).toHaveBeenCalled()
+  })
+
+  it('非空块保留正文，在其后新建兄弟 divider', async () => {
+    const insertAtPosition = vi.fn().mockResolvedValue({ id: 'new-divider' })
+    const updateBlockType = vi.fn().mockResolvedValue(undefined)
+    const updateBlockContent = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(useBlockStore).mockReturnValue({
+      getBlock: vi.fn(() => ({ id: 'b1', pageId: 'p1', parentId: 'parent', content: '正文' })),
+      getChildren: vi.fn(() => []),
+      insertAtPosition,
+      updateBlockType,
+      updateBlockContent,
+    } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock: vi.fn(), blockModalBlockId: null } as any)
+
+    await (dividerCommand.action as any)({
+      editor: makeEditor('正文'),
+      range: { from: 1, to: 1 },
+      blockId: 'b1',
+    })
+
+    expect(updateBlockContent).not.toHaveBeenCalledWith('b1', '')
+    expect(insertAtPosition).toHaveBeenCalledWith('p1', 'parent', '', expect.objectContaining({ id: 'b1' }), [], false)
+    expect(updateBlockType).toHaveBeenCalledWith('new-divider', 'divider')
+  })
+
+  it('根块没有兄弟，新 divider 作为其子块', async () => {
+    const createBlock = vi.fn().mockResolvedValue({ id: 'new-divider' })
+    vi.mocked(useBlockStore).mockReturnValue({
+      getBlock: vi.fn(() => ({ id: 'root', pageId: 'p1', parentId: null, content: '正文' })),
+      getChildren: vi.fn(() => []),
+      createBlock,
+      insertAtPosition: vi.fn(),
+      updateBlockType: vi.fn(),
+      updateBlockContent: vi.fn().mockResolvedValue(undefined),
+    } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock: vi.fn(), blockModalBlockId: null } as any)
+
+    await (dividerCommand.action as any)({
+      editor: makeEditor('正文'),
+      range: { from: 1, to: 1 },
+      blockId: 'root',
+    })
+
+    expect(createBlock).toHaveBeenCalledWith({
+      pageId: 'p1', parentId: 'root', content: '', type: 'divider',
+    })
+  })
+})

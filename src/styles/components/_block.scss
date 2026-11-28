@@ -370,6 +370,15 @@ $block-entry-corner-height: 12px;
   min-width: 0;
 }
 
+// ===== 分割线块（纯视觉章节断点）=====
+// 通栏细实线：与正文列同宽（挂在 .block-content 内，左边界即正文起点），
+// 上下留白走 space token，避免硬编码。content 恒为空，不承载任何文字。
+.divider-render {
+  height: 1px;
+  background: var(--border);
+  margin: var(--space-3) 0;
+}
+
 // ===== 高亮块（format.callout）=====
 // 壳只挂 .block-content —— 四层里只有它只含正文：
 // `.block` 连字段区与整棵子树、`.block-row` 含 .block-indent（左边界是页面最左）、

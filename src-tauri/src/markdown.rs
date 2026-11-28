@@ -195,6 +195,9 @@ fn serialize_block_tree(tree: &BlockTree, properties: &[FieldValue]) -> String {
                 for table_line in table_markdown_lines(&block.format) {
                     lines.push(format!("{}{}", indent, table_line));
                 }
+            } else if block.r#type == "divider" {
+                // 纯视觉断点在 markdown 里有原生对应（hr），导出不丢章节边界
+                lines.push(format!("{}---", indent));
             } else if block.r#type == "heading" {
                 let format: serde_json::Value =
                     serde_json::from_str(&block.format).unwrap_or_default();

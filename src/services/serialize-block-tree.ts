@@ -70,6 +70,12 @@ export function serializeBlockTree(blocks: Block[], rootBlockId: string): Templa
       return null
     }
 
+    // 分割线是纯视觉断点，content 为空：降级成 text 会留下空文本块，直接跳过整棵
+    if (block.type === 'divider') {
+      console.warn('[serializeBlockTree] Divider blocks are not supported in templates, skipping')
+      return null
+    }
+
     const tmpl = serialize(block)
 
     const children = childrenOf.get(block.id) ?? []

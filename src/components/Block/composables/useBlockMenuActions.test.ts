@@ -288,4 +288,46 @@ describe('useBlockMenuActions — 块入口菜单的通用动作', () => {
       expect(afterPaste).not.toHaveBeenCalled()
     })
   })
+
+  describe('插入分割线', () => {
+    it('divider 自身不出现该项；其他块可点', () => {
+      const blockStore = useBlockStore()
+      blockStore.blocks = [
+        mkBlock({ id: 'd', type: 'divider' }),
+        mkBlock({ id: 't', type: 'text', content: '' }),
+      ]
+      expect(useBlockMenuActions(() => 'd').canConvertToDivider.value).toBe(false)
+      expect(useBlockMenuActions(() => 't').canConvertToDivider.value).toBe(true)
+    })
+
+    it('空文本块就地转 divider 并失活', async () => {
+      const blockStore = useBlockStore()
+      const editorStore = useEditorStore()
+      blockStore.blocks = [mkBlock({ id: 'b1', type: 'text', content: '' })]
+      vi.spyOn(blockStore, 'getChildren').mockReturnValue([])
+      vi.spyOn(blockStore, 'updateBlockType').mockResolvedValue(undefined)
+      vi.spyOn(blockStore, 'updateBlockContent').mockResolvedValue(undefined)
+      vi.spyOn(editorStore, 'deactivateBlock').mockImplementation(() => {})
+
+      await useBlockMenuActions(() => 'b1').convertToDivider()
+
+      expect(blockStore.updateBlockType).toHaveBeenCalledWith('b1', 'divider')
+      expect(blockStore.updateBlockContent).toHaveBeenCalledWith('b1', '')
+      expect(editorStore.deactivateBlock).toHaveBeenCalled()
+    })
+
+    it('非空块不动原文，在其后新建兄弟 divider', async () => {
+      const blockStore = useBlockStore()
+      blockStore.blocks = [mkBlock({ id: 'b1', type: 'text', content: '正文', parentId: 'p' })]
+      vi.spyOn(blockStore, 'getChildren').mockReturnValue([])
+      const insert = vi.spyOn(blockStore, 'insertAtPosition').mockResolvedValue({ id: 'new' } as never)
+      const updateType = vi.spyOn(blockStore, 'updateBlockType').mockResolvedValue(undefined)
+      vi.spyOn(blockStore, 'updateBlockContent').mockResolvedValue(undefined)
+
+      await useBlockMenuActions(() => 'b1').convertToDivider()
+
+      expect(updateType).toHaveBeenCalledWith('new', 'divider')
+      expect(insert).toHaveBeenCalledWith('p1', 'p', '', expect.objectContaining({ id: 'b1' }), [], false)
+    })
+  })
 })

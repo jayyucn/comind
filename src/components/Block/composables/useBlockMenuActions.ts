@@ -69,6 +69,12 @@ export function useBlockMenuActions(
     return !!block && block.type === 'text' && !!webLinkUrlOf(block.content)
   })
 
+  /** 分割线本身不显示「插入分割线」；其余块都可以通过菜单在其后加一条 */
+  const canConvertToDivider = computed(() => {
+    const block = currentBlock.value
+    return !!block && block.type !== 'divider'
+  })
+
   /** 字段值随行（与块复制同口径）：fieldValueStore 实时缓存优先，回退块上的快照 */
   function blockPropsRecord(block: Block): Record<string, { value: string; type: string }> | null {
     let props = fieldValueStore.getBlockFieldValues(block.id)
@@ -195,6 +201,50 @@ export function useBlockMenuActions(
   }
 
   /**
+   * 入口菜单插入分割线：与 `/divider` 斜杠命令同一口径 ——
+   * 空且无子块的文本块就地转，其余情况在其后（或根块内部）新建。
+   * 无编辑态，所以先把激活内容 flush 再失活，避免 300ms 防抖保存把命令后的正文写回。
+   */
+  async function convertToDivider(): Promise<void> {
+    const block = currentBlock.value
+    if (!block || block.type === 'divider') return
+
+    if (block.type === 'text' && editorStore.activeBlockId === block.id) {
+      await editorStore.flushActiveContent(block.id)
+    }
+    editorStore.deactivateBlock()
+    await nextTick()
+
+    const hasChildren = blockStore.getChildren(block.id).length > 0
+    if (block.type === 'text' && block.content.trim() === '' && !hasChildren) {
+      await blockStore.updateBlockContent(block.id, '')
+      await blockStore.updateBlockType(block.id, 'divider')
+      return
+    }
+
+    const isRoot = block.parentId === null || block.id === editorStore.blockModalBlockId
+    if (isRoot) {
+      await blockStore.createBlock({
+        pageId: block.pageId,
+        parentId: block.id,
+        content: '',
+        type: 'divider',
+      })
+      return
+    }
+
+    const created = await blockStore.insertAtPosition(
+      block.pageId,
+      block.parentId,
+      '',
+      block,
+      [],
+      false,
+    )
+    await blockStore.updateBlockType(created.id, 'divider')
+  }
+
+  /**
    * 剪切 = 写「剪切」载荷 + 删块；先等剪贴板写完再删，写失败时块还在。
    *
    * 载荷带 `op: 'cut'`，所以粘贴时若这些块仍软删（本库、没被恢复），会被**搬走**
@@ -274,6 +324,7 @@ export function useBlockMenuActions(
     canIndent,
     canOutdent,
     canConvertToWebLink,
+    canConvertToDivider,
     insertBlockAbove,
     insertBlockBelow,
     indentBlock,
@@ -282,6 +333,7 @@ export function useBlockMenuActions(
     cutBlock,
     pasteBlock,
     convertToWebLink,
+    convertToDivider,
     resetToTextBlock,
     deleteBlock,
   }

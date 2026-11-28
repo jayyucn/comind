@@ -8,6 +8,7 @@ import {
   IndentDecrease,
   IndentIncrease,
   Link2,
+  Minus,
   Scissors,
   Trash2,
 } from 'lucide-vue-next'
@@ -53,6 +54,7 @@ const {
   canIndent,
   canOutdent,
   canConvertToWebLink,
+  canConvertToDivider,
   insertBlockAbove,
   insertBlockBelow,
   indentBlock,
@@ -61,6 +63,7 @@ const {
   cutBlock,
   pasteBlock,
   convertToWebLink,
+  convertToDivider,
   resetToTextBlock,
   deleteBlock,
 } = useBlockMenuActions(() => props.blockId, { afterPaste: (...args) => props.afterPaste?.(...args) })
@@ -129,6 +132,15 @@ function run(action: () => void | Promise<void>) {
   />
 
   <span class="menu-sep" />
+
+  <!-- 插入分割线：空文本块就地转，其余块在其后新建；纯视觉断点，可一步撤销 -->
+  <BlockMenuItem
+    v-if="canConvertToDivider"
+    data-block-menu-item="insert-divider"
+    :icon="Minus"
+    label="插入分割线"
+    @click="run(convertToDivider)"
+  />
 
   <!-- 转为网页链接（ADR-0066 D10）：只对「整块恰为一个 URL」的文本块出现。
        与「清空」同组：都是改造自身而非搬运/销毁，且转错了可用撤销找回 -->

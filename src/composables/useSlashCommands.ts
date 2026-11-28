@@ -378,6 +378,52 @@ async function insertQuery({ editor, blockId }: CommandProps) {
 }
 
 /**
+ * `/divider` — 插入纯视觉章节断点（content 为空、无编辑态）。
+ *
+ * 与 `/table`、`/query` 同一口径：空且无子块的块就地转换，其余情况在整棵子树之后
+ * 新建兄弟块；根块没有兄弟，新分割线作为其子块。转换后不激活 —— 它没有编辑器。
+ */
+async function insertDivider({ editor, blockId }: CommandProps) {
+  if (!blockId) return
+
+  const blockStore = useBlockStore()
+  const editorStore = useEditorStore()
+  const anchor = blockStore.getBlock(blockId)
+  if (!anchor) return
+
+  const text = editor.getText().trim()
+  const hasChildren = blockStore.getChildren(blockId).length > 0
+
+  if (text === '' && !hasChildren) {
+    await blockStore.updateBlockContent(blockId, '')
+    await blockStore.updateBlockType(blockId, 'divider')
+    editorStore.deactivateBlock()
+    return
+  }
+
+  const isRoot = anchor.parentId === null || anchor.id === editorStore.blockModalBlockId
+  if (isRoot) {
+    await blockStore.createBlock({
+      pageId: anchor.pageId,
+      parentId: anchor.id,
+      content: '',
+      type: 'divider',
+    })
+    return
+  }
+
+  const created = await blockStore.insertAtPosition(
+    anchor.pageId,
+    anchor.parentId,
+    '',
+    anchor,
+    [],
+    false,
+  )
+  await blockStore.updateBlockType(created.id, 'divider')
+}
+
+/**
  * MVP 命令列表（18 个）
  */
 export const commands: Command[] = [
@@ -695,6 +741,14 @@ export const commands: Command[] = [
     group: '文本格式',
     icon: '🔍',
     action: insertQuery
+  },
+  {
+    id: 'divider',
+    name: 'Divider',
+    alias: ['divider', '分割线', '分隔线'],
+    group: '文本格式',
+    icon: '—',
+    action: insertDivider
   },
   {
     id: 'embed',

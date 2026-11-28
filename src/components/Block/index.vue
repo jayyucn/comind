@@ -16,6 +16,7 @@
  */
 import './handlers/bullet'
 import './handlers/code'
+import './handlers/divider'
 import './handlers/embed'
 import './handlers/image'
 import './handlers/query'
