@@ -740,3 +740,92 @@ describe('parseCommandInput', () => {
     expect(result.argument).toBeNull()
   })
 })
+
+// ─── /highlight 高亮块（ADR-0063 D2/D4）─────────────────────────────────────
+describe('useSlashCommands - /highlight 高亮块', () => {
+  const highlightCommand = commands.find(c => c.id === 'highlight')!
+
+  function makeEditor(text: string, cursorPos = text.length + 1) {
+    const chainOps = {
+      deleteRange: vi.fn().mockReturnThis(),
+      setTextSelection: vi.fn().mockReturnThis(),
+      focus: vi.fn().mockReturnThis(),
+      run: vi.fn(),
+    }
+    return {
+      chain: vi.fn(() => chainOps),
+      getText: vi.fn(() => text),
+      state: { selection: { from: cursorPos } },
+      chainOps,
+    }
+  }
+
+  function setupStore(block: { content: string; format?: Record<string, unknown> }) {
+    const getBlock = vi.fn(() => ({ id: 'block-1', ...block }))
+    const updateBlockFormat = vi.fn().mockResolvedValue(undefined)
+    const flushActiveContent = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(useBlockStore).mockReturnValue({ getBlock, updateBlockFormat } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ flushActiveContent } as any)
+    return { getBlock, updateBlockFormat, flushActiveContent }
+  }
+
+  function run(editor: ReturnType<typeof makeEditor>, blockId: string | undefined = 'block-1') {
+    return (highlightCommand.action as any)({
+      editor,
+      range: { from: 1, to: 1 },
+      blockId,
+    })
+  }
+
+  it('设 format.callout 为默认语义，不再写 ^^ 字面量', async () => {
+    const { updateBlockFormat, flushActiveContent } = setupStore({ content: '/highlight 记一件事' })
+    const editor = makeEditor('记一件事')
+
+    await run(editor)
+
+    expect(updateBlockFormat).toHaveBeenCalledWith('block-1', { callout: 'warn' })
+    expect(editor.getText).toHaveBeenCalled()
+    expect(editor.chain).not.toHaveBeenCalled()
+    // 先同步编辑器正文，再写 format（否则 format 落库会盖掉未保存的正文）
+    expect(flushActiveContent.mock.invocationCallOrder[0])
+      .toBeLessThan(updateBlockFormat.mock.invocationCallOrder[0])
+  })
+
+  it('标题前缀降级为正文后再设高亮', async () => {
+    setupStore({ content: '# 标题/highlight' })
+    const editor = makeEditor('# 标题', 5)
+
+    await run(editor)
+
+    expect(editor.chainOps.deleteRange).toHaveBeenCalledWith({ from: 1, to: 3 })
+    expect(editor.chainOps.setTextSelection).toHaveBeenCalledWith(3)
+  })
+
+  it('模板遗留的 heading format 一并清除', async () => {
+    const { updateBlockFormat } = setupStore({
+      content: '标题',
+      format: { type: 'heading', level: 2 },
+    })
+
+    await run(makeEditor('标题'))
+
+    expect(updateBlockFormat).toHaveBeenCalledWith('block-1', {
+      callout: 'warn',
+      type: undefined,
+      level: undefined,
+    })
+  })
+
+  it('无 blockId 时不写任何块', async () => {
+    const { getBlock, updateBlockFormat } = setupStore({ content: '/highlight' })
+
+    await (highlightCommand.action as any)({
+      editor: makeEditor(''),
+      range: { from: 1, to: 1 },
+      blockId: undefined,
+    })
+
+    expect(getBlock).not.toHaveBeenCalled()
+    expect(updateBlockFormat).not.toHaveBeenCalled()
+  })
+})

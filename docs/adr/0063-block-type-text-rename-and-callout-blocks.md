@@ -112,6 +112,7 @@ Rust：`storage/entity/block.rs`（两条读路径归一 + 缺省值）、`types
 | `src/components/Block/components/CalloutToneIcon.vue` | 新增：四语义固定字形 |
 | `src/components/Block/index.vue` | 壳 class、语义图标、切换浮层、互斥、`hasInlineBg`、标题兜底、入口胶囊读统一高亮标识 |
 | `src/components/Block/components/BlockMenuTextStyle.vue` | 七格两行网格（4+3：文本/H1/H2/H3 ‖ 有序/无序/高亮），「高亮」是普通一格（`data-text-style="callout"`），`calloutTone` prop 决定点亮 |
+| `src/composables/useSlashCommands.ts` | `/highlight`（`/高亮`）命令由插入 `^^` 改为设 `format.callout`；前缀降级走编辑器事务，正文经活动块同步出口落库 |
 | `src/composables/useContentRenderer.ts` | `parseParagraphStyle` 的 `format` 双读兜底；正文末尾 `\n` 时输出补零宽空格（空末行不塌） |
 | `src/components/Block/handlers/bullet/BulletRender.vue` | 把 `blockFormat` 喂给样式判定 |
 | `src/components/Block/composables/useBlockEditorLifecycle.ts` | Enter 继承 | 
@@ -127,6 +128,5 @@ Rust：`storage/entity/block.rs`（两条读路径归一 + 缺省值）、`types
 
 ### 未做
 
-- `/高亮` 斜杠命令仍插入字面量 `^^`（全仓无解析器）。改它需要把前缀降级逻辑搬进 `useSlashCommands`，与本决策的落点分离，单独处理。
 - 表格 / 代码 / 图片 / 查询块不能高亮。
 - 投影渲染面（`BlockContentCell` / `TableView` / `BoardView` / `GalleryView` / `QuadrantView` / `CalendarView`）不显示高亮。

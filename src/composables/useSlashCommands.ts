@@ -8,9 +8,11 @@ import { useEditorStore } from '../stores/editor'
 import { usePageStore } from '../stores/pages'
 import type { Command, CommandProps } from '../types/command'
 import { assetStorage } from '../utils/asset'
+import { calloutFormatPatch, DEFAULT_CALLOUT_TONE } from '../utils/callout'
 import { openImageFileDialog } from '../utils/imagePicker'
 import { WEB_LINK_TYPE, webLinkUrlOf } from '../utils/web-link'
 import { webLinkChipMarkdown } from '../utils/web-link-chip'
+import { parseParagraphStyle } from './useContentRenderer'
 import { useTemplateRegistry } from './useTemplateRegistry'
 
 /**
@@ -155,6 +157,46 @@ async function insertCodeBlock({ editor, range, blockId }: CommandProps) {
  */
 function insertInlineCode({ editor }: CommandProps) {
   editor.chain().setCode().focus().run()
+}
+
+/**
+ * `/highlight` — 把当前块设为高亮块（ADR-0063 D2），而不是插入 `^^` 字面量。
+ *
+ * 高亮与段落样式互斥（D4）：设高亮前先把正文前缀降为普通文本，标题 / 列表
+ * 不能同时是高亮。前缀在活动编辑器里改（与 `/h1`、菜单切样式同一手法），
+ * 再通过活动块的同步出口落库 —— 行内格式偏移与关系标记编码由编辑器自己算。
+ */
+async function insertCallout({ editor, blockId }: CommandProps) {
+  if (!blockId) return
+
+  const blockStore = useBlockStore()
+  const block = blockStore.getBlock(blockId)
+  if (!block) return
+
+  const live = editor.getText()
+  const paragraph = parseParagraphStyle(live, { allowEmptyTitle: true, format: block.format })
+
+  if (paragraph.prefixLength > 0) {
+    const prevPos = editor.state.selection.from
+    const cursor = Math.min(Math.max(1, prevPos - paragraph.prefixLength), paragraph.title.length + 1)
+    editor.chain()
+      .deleteRange({ from: 1, to: 1 + paragraph.prefixLength })
+      .setTextSelection(cursor)
+      .focus()
+      .run()
+  }
+
+  // `/highlight` 文本与刚降级的前缀只存在于编辑器里（打字保存走 300ms 防抖），
+  // 不先同步就会被随后的 format 保存盖掉。
+  await useEditorStore().flushActiveContent(blockId)
+
+  const nextFormat: Record<string, unknown> = calloutFormatPatch(DEFAULT_CALLOUT_TONE)
+  if (block.format?.type === 'heading') {
+    // 模板遗留的标题声明也活在 format 里；不清会让目录仍把这个高亮块当标题
+    nextFormat.type = undefined
+    nextFormat.level = undefined
+  }
+  await blockStore.updateBlockFormat(blockId, nextFormat)
 }
 
 /**
@@ -532,13 +574,14 @@ export const commands: Command[] = [
     icon: '𝐼',
     action: insertFormat('*')
   },
+  // `/highlight` = 高亮块（format.callout），字形对齐菜单里的统一高亮标识（灯泡）
   {
     id: 'highlight',
     name: 'Highlight',
     alias: ['高亮'],
     group: '文本格式',
-    icon: '🖍️',
-    action: insertFormat('^^')
+    icon: '💡',
+    action: insertCallout
   },
   // 代码块在前：键入 `/code` 时两者同为 name 前缀命中（score 相同），数组顺序即展示顺序，
   // 保持「/code 回车 = 代码块」的既有肌肉记忆；行内代码（`Code`）排其后按 ↓ 选。
