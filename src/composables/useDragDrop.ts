@@ -7,21 +7,25 @@ export interface DragRect {
 }
 
 /**
- * 光标相对深度锚点（目标块 bullet 左缘）量化出的层级变化：
- * -1 提升一级 / 0 同级 / +1 降为子级。钳制在单级（一次拖拽只切一层）。
+ * 光标相对「同级宽列」的层级变化：-1 提升一级 / 0 同级 / +1 降为子级。
+ * 钳制在单级（一次拖拽只切一层）。
  *
- * 锚点两侧各半个刻度（step/2）构成同级宽列：垂直拖动时光标天然落在 bullet
- * 附近，恒判为同级；水平推过半刻度才切层级。取代旧的「行左右缘固定 px」
- * 热区 —— 旧热区垂直拖行时稍偏水平就会误触层级切换。
+ * 同级宽列是**非对称**的 `[sortLeft, sortRight)`：左端由 bullet 左缘决定
+ * （再往左推才是提升），右端必须覆盖到**正文右推半个刻度**处——因为块的
+ * 可拖拽区域是「入口胶囊 + 正文」，胶囊宽 64 且悬在正文左侧，指针绝大多数
+ * 时间落在胶囊中部或正文上。若右端只取 bullet 左缘 + step/2，指针一离开
+ * 胶囊左缘（实测胶囊内即可达 +22，正文更达 +68）就判成 nest，用户想同级
+ * 排序必须把指针精确钉在胶囊左缘上，等于不可用。
+ *
+ * 左端保留 bullet 左缘 - step/2：往左推出入口格才是「提升一级」，与视觉一致。
  */
 export function computeDepthDelta(
   cursorX: number,
-  anchorLeft: number,
-  step: number
+  sortLeft: number,
+  sortRight: number
 ): -1 | 0 | 1 {
-  const offset = cursorX - anchorLeft
-  if (offset >= step / 2) return 1
-  if (offset <= -step / 2) return -1
+  if (cursorX >= sortRight) return 1
+  if (cursorX <= sortLeft) return -1
   return 0
 }
 

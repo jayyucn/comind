@@ -57,7 +57,7 @@ function makeBlockEl(id: string, rect: FakeRect, container: HTMLElement, classNa
   const el = document.createElement('div')
   el.className = className
   el.dataset.blockId = id
-  for (const childClass of ['block-row', 'block-bullet']) {
+  for (const childClass of ['block-row', 'block-bullet', 'block-content']) {
     const child = document.createElement('div')
     child.className = childClass
     child.getBoundingClientRect = () => rect as unknown as DOMRect
@@ -197,9 +197,9 @@ describe('useBlockDragDrop', () => {
 
       expect(hook.indicatorVisible.value).toBe(true)
       expect(hook.indicatorClass.value).toBe('')
-      // 统一槽位：横线在同级内容列（bullet 左缘 100），纵向锚在真正的插入口 ——
+      // 统一槽位：横线在同级正文左缘（100）再内缩块内 4px padding → 104，纵向锚在真正的插入口 ——
       // B 行底（A 的原槽位）。绝不能用隐藏本体的 0 矩形，否则线会贴上视口顶部。
-      expect(hook.indicatorStyle.value.left).toBe('100px')
+      expect(hook.indicatorStyle.value.left).toBe('104px')
       expect(hook.indicatorStyle.value.top).toBe('130px')
 
       hook.handleBlockDragEnd()
@@ -211,6 +211,30 @@ describe('useBlockDragDrop', () => {
       const tree = [makeNode('B'), makeNode('A')]
       applyDropTarget(tree, intent.draggedId, intent.target)
       expect(tree.map(n => n.id)).toEqual(['B', 'A'])
+    })
+
+    it('指针命中跟手克隆自身（入口胶囊可命中时）→ 视同命中被拖本体，线不画在克隆上', () => {
+      const blockStore = useBlockStore()
+      const onDragEnd = vi.fn()
+      const hook = useBlockDragDrop({ blockStore, onDragEnd })
+
+      // 起拖点在胶囊上，克隆跟手 ⇒ 指针恒压在克隆的入口胶囊上；胶囊处于 hover 显隐态时可被命中
+      // DOM [B, A]：A 是 B 之后的下一块，指针 y=155 落在 B 行下半区 ⇒ 槽位 = B 之后
+      const container = makeContainer()
+      makeBlockEl('B', ROW(100), container)
+      makeBlockEl('A', ZERO(), container)
+      const clone = makeBlockEl('A', ROW(140), document.body, 'block block-chosen sortable-fallback block-drag')
+      stubElementFromPoint(clone.querySelector('.block-bullet'))
+
+      const pointerMove = startDrag(hook.handleDragStart, container.lastElementChild as HTMLElement)
+      pointerMove({ clientX: 100, clientY: 155 })
+
+      expect(hook.indicatorVisible.value).toBe(true)
+      // 目标是兄弟 B（B 行下半区 ⇒ B 之后 = A 的原槽位），而不是「克隆 A 的子级」
+      expect(hook.indicatorStyle.value.top).toBe('130px')
+      hook.handleBlockDragEnd()
+      const intent = onDragEnd.mock.calls[0][0] as DragEndIntent
+      expect(intent.target).toEqual({ action: 'sort', toParentId: null, beforeId: 'A' })
     })
 
     it('向上拖是对称的（原本就正常的那一侧不回退）', () => {
@@ -306,7 +330,13 @@ describe('useBlockDragDrop', () => {
     const children = document.createElement('div')
     children.className = 'block-children'
     children.dataset.parentId = id
-    el.append(row, bullet, children)
+    // 正文壳：真实布局里正文起点与行左缘同源，胶囊盒宽 64 靠负 margin 悬在其左侧，
+    // 故 content.left = bulletLeft + 64。指示线基准取的就是这个（不是胶囊左缘）。
+    const content = document.createElement('div')
+    content.className = 'block-content'
+    content.getBoundingClientRect = () =>
+      ({ left: rects.bulletLeft + 64, right: 500, top: rects.rowTop, bottom: rects.rowTop + 30, width: 300, height: 30 }) as unknown as DOMRect
+    el.append(row, bullet, content, children)
     mount.appendChild(el)
     return { el, children }
   }
@@ -338,7 +368,8 @@ describe('useBlockDragDrop', () => {
       pointerMove({ clientX: 100, clientY: 175 })
 
       // 没有下钻到 P 之外（C 的条带左缘 = 168−34 = 134，x=100 不覆盖）
-      expect(hook.indicatorStyle.value.left).toBe('100px') // P bullet 134 −34
+      // 槽位画 P 提升后的正文左缘：P 正文 134+64=198，左移一级 34 → 164，加块内 4px = 168
+      expect(hook.indicatorStyle.value.left).toBe('168px')
 
       hook.handleBlockDragEnd()
       const intent = onDragEnd.mock.calls[0][0] as DragEndIntent
@@ -356,7 +387,8 @@ describe('useBlockDragDrop', () => {
       const pointerMove = startDrag(hook.handleDragStart, dragged)
       pointerMove({ clientX: 134, clientY: 175 })
 
-      expect(hook.indicatorStyle.value.left).toBe('134px') // C bullet 168 −34
+      // 槽位画 C 提升后的正文左缘：C 正文 168+64=232，左移一级 34 → 198，加块内 4px = 202
+      expect(hook.indicatorStyle.value.left).toBe('202px')
 
       hook.handleBlockDragEnd()
       const intent = onDragEnd.mock.calls[0][0] as DragEndIntent
@@ -508,8 +540,10 @@ describe('applyDropTarget', () => {
 })
 
 describe('resolveDropAction（间隙 × 深度刻度矩阵）', () => {
-  // bullet x 100..150、y 100..130；刻度 34 → 中列 [83,117)、右列 ≥117、左列 ≤83；y 中线 115
-  const bulletRect = { left: 100, right: 150, top: 100, height: 30 }
+  // bullet x 100..164、y 100..130；正文文字左缘 164（bullet 盒宽 64 + 内缩 4）；
+  // 刻度 34 → 同级宽列 [83,181)、右列 ≥181、左列 ≤83；y 中线 115
+  const bulletRect = { left: 100, right: 164, top: 100, height: 30 }
+  const contentTextLeft = 164
 
   function geometry(overrides: Partial<DropTargetGeometry> = {}): DropTargetGeometry {
     return {
@@ -520,6 +554,7 @@ describe('resolveDropAction（间隙 × 深度刻度矩阵）', () => {
       parentNextSiblingId: 'b4',
       firstChildId: 'b2c1',
       bulletRect,
+      contentTextLeft,
       ...overrides
     }
   }
@@ -557,7 +592,7 @@ describe('resolveDropAction（间隙 × 深度刻度矩阵）', () => {
   })
 
   it('右列上半区 → nest 到长子位（beforeId = 长子）', () => {
-    expect(resolveDropAction({ x: 130, y: 110 }, geometry())).toEqual({
+    expect(resolveDropAction({ x: 190, y: 110 }, geometry())).toEqual({
       action: 'nest',
       toParentId: 'b2',
       beforeId: 'b2c1'
@@ -565,7 +600,7 @@ describe('resolveDropAction（间隙 × 深度刻度矩阵）', () => {
   })
 
   it('右列下半区 → nest 到子级末尾', () => {
-    expect(resolveDropAction({ x: 130, y: 120 }, geometry())).toEqual({
+    expect(resolveDropAction({ x: 190, y: 120 }, geometry())).toEqual({
       action: 'nest',
       toParentId: 'b2',
       beforeId: null
@@ -573,7 +608,7 @@ describe('resolveDropAction（间隙 × 深度刻度矩阵）', () => {
   })
 
   it('右列上半区但目标无子 → beforeId 为 null（空 children 追加）', () => {
-    expect(resolveDropAction({ x: 130, y: 110 }, geometry({ firstChildId: null }))).toEqual({
+    expect(resolveDropAction({ x: 190, y: 110 }, geometry({ firstChildId: null }))).toEqual({
       action: 'nest',
       toParentId: 'b2',
       beforeId: null
@@ -621,9 +656,17 @@ describe('resolveDropAction（间隙 × 深度刻度矩阵）', () => {
     })
   })
 
-  it('半刻度边界：+17 降级、−17 提升，±16 仍同级', () => {
-    expect(resolveDropAction({ x: 117, y: 110 }, geometry())?.action).toBe('nest')
-    expect(resolveDropAction({ x: 116, y: 110 }, geometry())?.action).toBe('sort')
+  it('指针落在入口胶囊与正文上恒判同级（设备可拖拽区的全部宽度）', () => {
+    // 胶囊左缘、胶囊内居中（+22，实测拖拽把手落点）、正文文字左缘 —— 都必须是 sort，
+    // 否则用户想把块排到同级的下一格，得把指针精确钉在胶囊左缘 17px 内，等于不可用。
+    for (const x of [100, 112, 122, 140, 164]) {
+      expect(resolveDropAction({ x, y: 110 }, geometry())?.action).toBe('sort')
+    }
+  })
+
+  it('半刻度边界：正文右缘 +17 降级、胶囊左缘 −17 提升，边界内仍同级', () => {
+    expect(resolveDropAction({ x: 181, y: 110 }, geometry())?.action).toBe('nest')
+    expect(resolveDropAction({ x: 180, y: 110 }, geometry())?.action).toBe('sort')
     expect(resolveDropAction({ x: 83, y: 110 }, geometry())?.action).toBe('promote')
     expect(resolveDropAction({ x: 84, y: 110 }, geometry())?.action).toBe('sort')
   })

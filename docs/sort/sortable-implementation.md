@@ -130,16 +130,18 @@ container.appendChild(ghostEl)                     // container = rootEl（本�
 
 **「间隙 × 深度刻度」六格矩阵**（2026-09-12 起现行，取代旧的「行左右缘 15px 热区」模型）：
 
-- **Y 维（间隙）**：光标相对目标块 **bullet 垂直中线**分上/下半区 → `computeSortPosition`（`useDragDrop.ts`），决定 before / after；
-- **X 维（深度）**：光标相对目标块 **bullet 左缘**按 `INDENT_TOTAL_PER_LEVEL`(44) 刻度量化为 −1/0/+1 → `computeDepthDelta`，锚点两侧各 ±22px（半刻度）为同级宽列；
+- **Y 维（间隙）**：光标相对目标块**整行外框**（`.block-row`，不含子树）的垂直中线分上/下半区 → `computeSortPosition`（`useDragDrop.ts`），决定 before / after；
+- **X 维（深度）**：光标落在**非对称的同级宽列**内为 0，越出右端 +1、越出左端 −1 → `computeDepthDelta(cursorX, sortLeft, sortRight)`。左端 `sortLeft = bullet.left − 17`（入口格左缘再退半刻度），右端 `sortRight = contentTextLeft + 17`（正文文字左缘再进半刻度）；刻度 `INDENT_TOTAL_PER_LEVEL`(34)。
 - 根级行的 −1 列钳制为同级 `sort`（根级无可提升处）。
 
-| | 左列 −1（`x ≤ bullet.left − 22`） | 中列 0（±22 内） | 右列 +1（`x ≥ bullet.left + 22`） |
+| | 左列 −1（`x ≤ bullet.left − 17`） | 中列 0（`bullet.left − 17 < x < contentTextLeft + 17`） | 右列 +1（`x ≥ contentTextLeft + 17`） |
 |---|---|---|---|
 | **上半区** | P 之前 / `promote` | T 之前 / `sort` | T 长子位 / `nest`（`beforeId = firstChildId`，无子则 null = 追加） |
 | **下半区** | P 之后 / `promote` | T 之后 / `sort` | T 末尾子位 / `nest`（追加） |
 
-其中 P = 目标的父块，promote 的 `beforeId` 取 `parentId`（上半）/ `parentNextSiblingId`（下半）。**真机取点必须钉在目标 bullet 左缘 ±22 内才能表达同级 sort**——把 x 放在行中部（offset ≫ +22）会判成 `nest`（2026-09-12 真机实测两次踩中）。
+其中 P = 目标的父块，promote 的 `beforeId` 取 `parentId`（上半）/ `parentNextSiblingId`（下半）。
+
+**同级宽列必须覆盖「入口胶囊 + 正文」整片可拖区域**（2026-11-29 改）。旧口径以 bullet 左缘为锚两侧各 ±17：胶囊盒宽 64 且靠负 margin 悬在正文左侧，指针停在胶囊中部已是 +22、停在正文上更是 +68，两者都 ≥ +17 被判成 `nest`——用户想同级排序必须把指针精确钉在胶囊左缘 17px 内，实际不可用（真机截图：线恒比预期正文列右偏 34px）。现行边界与真机一致：`.block-bullet` 左缘 530 / 正文左缘 598 时，`x ≤ 610 → sort`、`x ≥ 620 → nest`。**不要退回以 bullet 左缘为对称锚点。**
 
 `readDropGeometry` 是模块内唯一接触 DOM 的入口（读 `data-block-id`、bullet rect、`rowRect`、父块/祖父块/后继兄弟的 id）；`findDropTarget` 只是它加 `resolveDropAction` 的适配层。
 
@@ -208,24 +210,30 @@ applyDropTarget(tree: TreeNode[], draggedId: string, target: DropTarget): boolea
 ## 9. 指示器
 
 - 模块级共享 ref（`sharedIndicatorStyle` / `sharedIndicatorClass` / `sharedIndicatorVisible`）：全应用只有一个 `<BlockDropIndicator>`，由 `BlockList` 经 `useSharedDropIndicator()` 渲染（`position: fixed`，`z-index: var(--z-sidebar)`）。
-- 几何基准是目标块的 `.block-row` 矩形（`readRowRect`）。三种指示器各锚定一个内容列，全部以 **bullet 为基准**、用一级缩进量表达层级关系：
+- 几何基准是目标块的 `.block-row` 矩形（`readRowRect`）。三种指示器的**横向**位置以**正文左缘**为基准（`readContentTextLeft` = `.block-content` 的 `left` + 块内 4px padding），用一级缩进量表达层级关系：
 
 | 指示器 | 形态 | 水平位置 | 垂直位置 |
 |---|---|---|---|
-| `sort` | 2px 横线 | `bullet.left`（本行内容列），宽度铺到 `row.right` | **锚点行（`beforeId`）的行顶**；无锚点（追加到末尾）→ 目标行底部 |
-| `promote` | 2px 横线 | `bullet.left − INDENT_TOTAL_PER_LEVEL`（父级内容列） | `row.top` |
-| `nest` | 竖线（1px 宽 + 2px `border-left`） | `bullet.left + INDENT_TOTAL_PER_LEVEL`（子级内容列） | `row.top` 起，高 = `row.height` |
+| `sort` | 2px 横线 | 正文左缘（本行内容列），宽度铺到 `row.right` | **锚点行（`beforeId`）的行顶**；无锚点（追加到末尾）→ 目标行底部 |
+| `promote` | 2px 横线 | 正文左缘 − `INDENT_TOTAL_PER_LEVEL`（父级内容列） | `row.top` |
+| `nest` | 竖线（1px 宽 + 2px `border-left`） | 正文左缘 + `INDENT_TOTAL_PER_LEVEL`（子级内容列） | `row.top` 起，高 = `row.height` |
+
+> ⚠️ **不要退回 `.block-bullet` 左缘当基准**：胶囊盒宽 64、靠负 `margin-left` 悬在正文左侧，以它为基准会让线整整左偏一个入口格（真机截图实测 69px = 64 + 4）。
 
 - **`sort` 线的垂直位置必须按锚点行算，不能一律画在「指针下那个目标行」的顶部**（v0.4 修）：判定出的 `beforeId` 不一定是指针下那块 —— 中区下半区会指向目标的下一块，指针压在被拖元素上时会指向被拖元素自己。线画在目标行顶部就会比真实落位高一行（真机实测：向下拖到底时线停在 `EE` 之上，实际却落在 `EE` 之后）。`readAnchorRowRect` 在目标块所在容器的直接子块里找 `data-block-id === beforeId` 的那一行；跳过 `.block-drag`（§4.4 的浮层克隆），保留 `.block-ghost`（真实被拖元素 —— 它的槽位正是「插到自己之前」的落点）。
 
-- **`INDENT_TOTAL_PER_LEVEL = 44`**（`useBlockDragDrop.ts`）= `.block-children` 的 `padding-left`(20) + `Block/index.vue` 的 `INDENT_WIDTH_PER_LEVEL`(24)。改这两处必须同步此常量。
-- ⚠️ **不要用目标块的 `depth` 参与缩进计算**：bullet 的 x 已经包含行内 `.block-indent` 的累计缩进（实测每级位移 44px：570 → 614 → 658 → 702），再乘层级会把缩进算两遍。所以「给 `.block` 加 `data-depth`」是错的方向 —— 代码里**刻意没有**这个属性。
+- **`INDENT_TOTAL_PER_LEVEL = 34`**（`useBlockDragDrop.ts`）= `.block-children` 的 `padding-left`(20) + `Block/index.vue` 的 `INDENT_WIDTH_PER_LEVEL`(14)。改这两处必须同步此常量。
+- ⚠️ **不要用目标块的 `depth` 参与缩进计算**：bullet 的 x 已经包含行内 `.block-indent` 的累计缩进（每级位移 = `INDENT_TOTAL_PER_LEVEL`），再乘层级会把缩进算两遍。所以「给 `.block` 加 `data-depth`」是错的方向 —— 代码里**刻意没有**这个属性。
 - 旧实现以 bullet 的 20px 矩形为基准：`sort` / `promote` 横线只有 20px 长，`nest` 宽度被 clamp 到 1px，`nest` 缩进按 `24 * (depth + 1)` 计算（`data-depth` 缺失 → 恒按 depth 0 算，凑巧少算 20px）。
 - 无效、越界（bullet 无尺寸 / 行无高度 / 行滚出视口）的目标一律 `clearIndicator()`。
 
 ---
 
 ## 10. 已知缺口
+
+> **【2026-11-28 修复】跟手克隆钉在原地、换位动画从不生效**：`.block` 的 `animation: block-enter … both` 中 `both` 的 `forwards` 填充让元素永久持有 `transform`，而 CSS 规范下动画值优先于内联样式 —— Sortable 每帧写入的 `matrix(...)`（ghost 定位）与 `animation: 300` 的换位动画（也写 `style.transform`）全部被压掉。ghost 是 `cloneNode` 出来的、保留 `.block` 类，所以一插入就重播入场动画并锁死。修法：fill-mode 改 `backwards`（终态即元素默认态，无需 forwards）。**不要改回 `both`**，也不要给 `.block` 加任何 `forwards`/`both` 的 transform 动画。
+
+> **【2026-11-29 修复】槽位线被钉在被拖块底边**：Sortable 只给跟手克隆（body 上的 `.block-drag`）根节点写了 `pointer-events:none`，克隆里的入口胶囊（hover 态）、表格条带、字段带都会显式恢复 `auto`。起拖后指针恒压在克隆的胶囊上，`elementFromPoint` 一旦返回克隆，落点判定就落在随指针漂移的影像上。双保险：① `_block.scss` 的 `.block-drag, .block-drag * { pointer-events: none !important }`（根治）；② `resolveTargetBlock` 把命中 `.block-drag / .sortable-fallback` 及其子树视同命中被拖本体，退回最近兄弟（兜底）。
 
 1. **【已于 2026-09-11 修复】指示器几何不准 + 中区不可达**：水平基准曾用 20px 的 bullet 矩形 → 中区为空集（`sort-after` 无独立手势）、`sort`/`promote` 横线只有 20px、`nest` 线宽被 clamp 到 1px；`nest` 还按 `24 * (depth + 1)` 算缩进（`.block` 上没有 `data-depth`，恒按 0 算）。修法：基准换成 `.block-row`，缩进改为常量 `INDENT_TOTAL_PER_LEVEL = 44`，**不引入 `data-depth`**（引入反而把缩进算两遍，见 §9）。对照回归用例：`useBlockDragDrop.test.ts` 的「真实 20px bullet 下中区为空集，改用行矩形基准后中区可达」。
 2. **【已修复，2026-09-12 复验通过】跨容器拖拽曾拆散子树**：历史现象是把带子块的块从子容器拖到根容器后，其子块被提升为根级（`AA.parent_id` 由 `CC` 变 `null`），且拖拽后即时 DOM 错位（`AA` 重复 3 次、被拖块消失）。2026-09-12 在测试页（`CC` 带两个子块，置于 `BBB` 子容器）复验三条跨容器路径：nest 进根级块（×2）、根级 sort（指针钉在目标 bullet ±22 内，落点 = EE 之前根级），三次落库后子块 `parent_id` 均保持指向被拖块，子树完整随迁，DOM 亦无错位。判定为已被落位策略重构（`efb7053` invert-swap + `8e83d30` 指示/占位重构）顺带修复；真机回归仍以「reload 后比对 IPC 数据」为准（§10.6）。

@@ -27,31 +27,37 @@ function createMockRect(options: {
 }
 
 describe('computeDepthDelta', () => {
-  // 刻度 step=44，锚点 left=100：中列 [78, 122)
-  const step = 44
-  const anchorLeft = 100
+  // 真机口径：step=34（一级缩进），bullet 左缘 100，正文左缘 164（64 + 4）。
+  // 同级宽列 [83, 181)：左端 = bullet − 17，右端 = 正文 + 17。
+  const step = 34
+  const bulletLeft = 100
+  const contentTextLeft = 164
+  const sortLeft = bulletLeft - step / 2
+  const sortRight = contentTextLeft + step / 2
 
-  it('returns 0 when cursor is within a half step of the anchor（垂直拖动常态）', () => {
-    expect(computeDepthDelta(100, anchorLeft, step)).toBe(0)
-    expect(computeDepthDelta(110, anchorLeft, step)).toBe(0)
-    expect(computeDepthDelta(90, anchorLeft, step)).toBe(0)
+  it('returns 0 across the whole capsule + content band（同级常态）', () => {
+    expect(computeDepthDelta(bulletLeft, sortLeft, sortRight)).toBe(0)
+    // 胶囊内居中是拖拽把手的常见落点（现状会误判 nest 的那 22px）
+    expect(computeDepthDelta(bulletLeft + 22, sortLeft, sortRight)).toBe(0)
+    expect(computeDepthDelta(contentTextLeft, sortLeft, sortRight)).toBe(0)
+    expect(computeDepthDelta(contentTextLeft + 16, sortLeft, sortRight)).toBe(0)
   })
 
-  it('returns +1 at/beyond the right half step（降级为子级）', () => {
-    expect(computeDepthDelta(121, anchorLeft, step)).toBe(0)
-    expect(computeDepthDelta(122, anchorLeft, step)).toBe(1)
-    expect(computeDepthDelta(200, anchorLeft, step)).toBe(1)
+  it('returns +1 only past the content right half step（降级为子级）', () => {
+    expect(computeDepthDelta(sortRight - 1, sortLeft, sortRight)).toBe(0)
+    expect(computeDepthDelta(sortRight, sortLeft, sortRight)).toBe(1)
+    expect(computeDepthDelta(600, sortLeft, sortRight)).toBe(1)
   })
 
-  it('returns -1 at/beyond the left half step（提升一级）', () => {
-    expect(computeDepthDelta(79, anchorLeft, step)).toBe(0)
-    expect(computeDepthDelta(78, anchorLeft, step)).toBe(-1)
-    expect(computeDepthDelta(0, anchorLeft, step)).toBe(-1)
+  it('returns -1 only left of the capsule half step（提升一级）', () => {
+    expect(computeDepthDelta(sortLeft + 1, sortLeft, sortRight)).toBe(0)
+    expect(computeDepthDelta(sortLeft, sortLeft, sortRight)).toBe(-1)
+    expect(computeDepthDelta(0, sortLeft, sortRight)).toBe(-1)
   })
 
   it('clamps to a single level（本轮不启用多级切换）', () => {
-    expect(computeDepthDelta(anchorLeft + step * 2, anchorLeft, step)).toBe(1)
-    expect(computeDepthDelta(anchorLeft - step * 2, anchorLeft, step)).toBe(-1)
+    expect(computeDepthDelta(sortRight + step * 2, sortLeft, sortRight)).toBe(1)
+    expect(computeDepthDelta(sortLeft - step * 2, sortLeft, sortRight)).toBe(-1)
   })
 })
 

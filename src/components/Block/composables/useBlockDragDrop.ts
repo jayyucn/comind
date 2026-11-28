@@ -55,6 +55,12 @@ export interface DropTargetGeometry {
    * 不能用 bullet 的矩形——入口钉在首行后，长块要拿整行中线才判得出上下半。
    */
   rowRect: DragRect | null
+  /**
+   * 目标块正文文字左缘（视口坐标）。横向层级判定的右端锚点：指针在「入口胶囊 + 正文」
+   * 这片区域内都应判为同级 sort，只有再从正文右推半个刻度才降为子级。
+   * null 表示读不到（无 `.block-content`），此时退回旧口径（bullet 左缘 ± 半刻度）。
+   */
+  contentTextLeft?: number | null
 }
 
 /**
@@ -85,11 +91,17 @@ export function resolveDropAction(
     grandparentId,
     nextSiblingId,
     parentNextSiblingId,
-    firstChildId
+    firstChildId,
+    contentTextLeft
   } = geometry
   if (!bulletRect || !blockId) return null
 
-  const delta = computeDepthDelta(cursor.x, bulletRect.left, INDENT_TOTAL_PER_LEVEL)
+  // 同级宽列：左端 = 入口格左缘再退半刻度（往左推出入口才算提升），
+  // 右端 = 正文左缘再进半刻度（指针整片落在入口胶囊与正文上都是同级）。
+  const halfStep = INDENT_TOTAL_PER_LEVEL / 2
+  const sortLeft = bulletRect.left - halfStep
+  const sortRight = (contentTextLeft ?? bulletRect.left) + halfStep
+  const delta = computeDepthDelta(cursor.x, sortLeft, sortRight)
   // 纵向基准优先用整行外框；行 rect 缺失（极端 DOM 状况）才退回 bullet，宁可退化成窄区也不失效
   const before = computeSortPosition(cursor.y, rowRect ?? bulletRect) === 'before'
 
@@ -270,6 +282,28 @@ export function useBlockDragDrop(options: UseBlockDragDropOptions) {
     return { left: rect.left, right: rect.right, top: rect.top, height: rect.height }
   }
 
+  /**
+   * 正文文字相对 `.block-content` 左边界的偏移 = 块内 4px padding。
+   * 编辑态（tiptap）与渲染态的正文起点都含这 4px（见 Editor.vue 关于「两态正文起点
+   * 都在 26px」的注释），两态因此共用同一基准。
+   */
+  const CONTENT_TEXT_INSET = 4
+
+  /**
+   * 正文文字左缘（视口坐标）。
+   *
+   * 指示线必须画在「落位后正文第一个字符的位置」，基准因此是正文盒而非入口胶囊：
+   * `.block-bullet` 盒宽 64、靠负 margin 悬在正文左侧，以它为基准会让线整整齐齐
+   * 左偏一个入口格（真机截图实测 69px，与 64+4 吻合）。
+   */
+  function readContentTextLeft(targetBlockEl: HTMLElement): number | null {
+    const content = targetBlockEl.querySelector('.block-content') as HTMLElement | null
+    if (!content) return null
+    const rect = content.getBoundingClientRect()
+    if (rect.width <= 0) return null
+    return rect.left + CONTENT_TEXT_INSET
+  }
+
   /** 块的直接子级拖拽容器（.block-children，BlockDraggableList 根元素） */
   function readChildContainer(targetBlockEl: HTMLElement): HTMLElement | null {
     return targetBlockEl.querySelector(':scope > .block-children')
@@ -348,7 +382,8 @@ export function useBlockDragDrop(options: UseBlockDragDropOptions) {
       parentNextSiblingId: siblingBlockId(parentBlock?.nextElementSibling ?? null),
       firstChildId: childContainer ? siblingBlockId(firstBlockChild(childContainer)) : null,
       bulletRect: bullet ? bullet.getBoundingClientRect() : null,
-      rowRect: readRowRect(targetBlockEl)
+      rowRect: readRowRect(targetBlockEl),
+      contentTextLeft: readContentTextLeft(targetBlockEl)
     }
   }
 
@@ -401,8 +436,15 @@ export function useBlockDragDrop(options: UseBlockDragDropOptions) {
   function resolveTargetBlock(cursorX: number, cursorY: number): HTMLElement | null {
     const hit = document.elementFromPoint(cursorX, cursorY)
     const rawBlock = (hit?.closest('.block') as HTMLElement | null) ?? null
+    // 跟手克隆（body 上的 .block-drag）整体 pointer-events:none，但它内部的入口胶囊按显隐规则
+    // 是 pointer-events:auto —— 起拖后指针恒压在克隆的胶囊上，一旦胶囊处于可命中态，
+    // elementFromPoint 就返回克隆（或克隆子树里的块）。克隆与本体同一个 blockId，几何随指针
+    // 漂移，既不是合法目标也不能量槽位，一律视同命中被拖本体。
+    const hitDraggedClone = !!rawBlock?.closest('.block-drag, .sortable-fallback')
     const blockedByDragged =
-      !!rawBlock && !!draggedEl && (rawBlock === draggedEl || draggedEl.contains(rawBlock))
+      !!rawBlock &&
+      !!draggedEl &&
+      (hitDraggedClone || rawBlock === draggedEl || draggedEl.contains(rawBlock))
     const seed =
       rawBlock && !blockedByDragged
         ? rawBlock
@@ -505,8 +547,6 @@ export function useBlockDragDrop(options: UseBlockDragDropOptions) {
    *    splice 的数组纠回原序，最终落库仍是原树。
    */
   function handleDocumentKeyDown(e: KeyboardEvent) {
-    const sibOk = !!(originalNextSibling && originalNextSibling.parentElement === originalParent)
-    document.documentElement.dataset.dbg = `esc:${e.key}:d=${!!draggedEl}:p=${!!originalParent}:sibOk=${sibOk}`
     if (e.key !== 'Escape' || !draggedEl || !originalParent) return
     pendingIntent = null
     clearIndicator()
@@ -704,7 +744,10 @@ export function useBlockDragDrop(options: UseBlockDragDropOptions) {
         : dropTarget.action === 'promote'
           ? -INDENT_TOTAL_PER_LEVEL
           : 0
-    const contentLeft = clampX(bulletRect.left + depthOffset)
+    // 基准是正文文字左缘，不是入口胶囊左缘：sort 落在本行文字之下、nest 右移一级、
+    // promote 左移一级 —— 三者都相对「文字」量，才与落位后的真实位置重合。
+    const contentBaseLeft = readContentTextLeft(targetBlockEl) ?? rowRect.left + CONTENT_TEXT_INSET
+    const contentLeft = clampX(contentBaseLeft + depthOffset)
     const width = Math.max(1, rowRight - contentLeft)
     const top = clampY(resolveSlotTop(targetBlockEl, dropTarget) ?? rowRect.top)
 
@@ -754,16 +797,14 @@ export function useBlockDragDrop(options: UseBlockDragDropOptions) {
    * 指针停在被拖元素的占位行上时，那条意图等价于「留在 Sortable 放的槽位」，
    * applyDropTarget 自然成为 no-op —— 这正是向下拖不再偏一格的原因。
    */
-  function handleBlockDragEnd(evt?: DraggableEvent) {
+  function handleBlockDragEnd() {
     // Esc 取消优先：回滚意图把被强制 splice 的树数组纠回原槽位
     const intent: DragEndIntent | null = pendingRevert
       ? pendingRevert
       : pendingIntent && pendingDraggedId
         ? { draggedId: pendingDraggedId, target: pendingIntent }
         : null
-     
-    console.log('[DBG end] from=', (evt?.from?.dataset?.parentId ?? '?') || 'ROOT', 'intent=', JSON.stringify(intent && { d: intent.draggedId.slice(0, 4), a: intent.target.action, p: (intent.target.toParentId ?? 'ROOT').slice(0, 4), b: (intent.target.beforeId ?? 'NULL').slice(0, 4) }))
-    document.documentElement.dataset.dbgEnd = `end:from=${(evt?.from?.dataset?.parentId ?? '?') || 'ROOT'}:to=${(evt?.to?.dataset?.parentId ?? '?') || 'ROOT'}:old=${evt?.oldIndex}:new=${evt?.newIndex}:intent=${intent ? intent.target.action + '/' + ((intent.target.toParentId ?? 'ROOT').slice(0, 4)) + '/' + ((intent.target.beforeId ?? 'NULL').slice(0, 4)) : 'NULL'}`
+
     stopPointerTracking()
     blockDragActive.value = false
     pendingIntent = null

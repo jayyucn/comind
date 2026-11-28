@@ -47,7 +47,11 @@
   // 编辑器「创造/变换内容」反馈（ADR-0052 锁定参数）：token 驱动的纯 CSS 动画，
   // 挂在 block 挂载瞬间，不依赖 Vue <Transition>，避免与 Sortable 的 DOM 操作冲突。
   // keyed 复用保证内容更新不会重播动画，仅在新节点挂载时播放一次。
-  animation: block-enter var(--motion-duration) var(--motion-ease) both;
+  // fill-mode 必须是 backwards 而非 both：both 的 forwards 填充会让元素在动画结束后
+  // 继续持有 transform，而 CSS 规范下动画值优先于内联样式 —— 于是 Sortable 换位动画
+  // 与 fallback 跟手克隆（cloneNode 保留 .block 类）写入的 transform 被永久压掉，
+  // 表现为「拖影钉在原地不动、换位动画从不生效」。终态即元素默认态，无需 forwards。
+  animation: block-enter var(--motion-duration) var(--motion-ease) backwards;
 }
 
 // ===== Block 行（行带） =====
@@ -886,9 +890,19 @@ $callout-tones: (
 // 的跟手克隆（.block-drag）前才测量本体几何，CSS 隐藏会让克隆拿到零矩形、
 // 落在视口左上角。本体的隐藏由 useBlockDragDrop 在 @start（克隆已生成）用内联样式完成
 // ——真实行脱离文档流、布局一次性收敛，槽位线是唯一落位提示。
+//
+// 跟手克隆整棵子树一律不吃指针：Sortable 只给克隆根节点写了 pointer-events:none，
+// 但克隆里的入口胶囊（hover 态）、表格条带、字段带都会显式恢复 auto —— 起拖后指针恒压在
+// 克隆的胶囊上，elementFromPoint 一旦返回克隆，落点判定就落在随指针漂移的影像上，槽位线
+// 被钉死在被拖块底边。
 
 .block-drag {
   opacity: 1;
+
+  &,
+  * {
+    pointer-events: none !important;
+  }
 }
 
 // 放置指示槽位：六种「间隙 × 深度」意图共用同一形态 ——
