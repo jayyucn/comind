@@ -634,6 +634,28 @@ function lineRectsBetween(first: Text, last: Text): RawRect[] {
 }
 
 /**
+ * 没有文字行盒的块（空白段落）的兜底行带：高度取内容区的行高、竖直居中。
+ *
+ * 直接量内容区整盒会得到比文字行带高 4px 的带（28 vs 24）：同一页里「空白块」与
+ * 「有字块」交替出现时，块与块之间的色带间隙就忽大忽小（2px / 4px）。按行高居中取带后，
+ * 空白块与有字块的带同高同位置，间隙一致（用户口径：这些 block 之间的间隙要一样大）。
+ */
+function centeredLineBand(root: HTMLElement, box: DOMRect): SelectionRect[] {
+  if (!(box.width > 0) || !(box.height > 0)) return []
+  // 取正文容器的行高：不能只看 `firstElementChild` —— 高亮块的第一个孩子是语义图标按钮
+  // （`.callout-tone-btn`，`line-height: normal`），会量不出行高退回整盒。
+  const textHost = root.querySelector<HTMLElement>('.block-text')
+  const host = textHost ?? (root.firstElementChild instanceof HTMLElement ? root.firstElementChild : root)
+  const lineHeight = parseFloat(getComputedStyle(host).lineHeight)
+  // 行高量不出（jsdom 返回空 / `normal`）或比内容区还高：退回内容区整盒
+  if (!(lineHeight > 0) || lineHeight >= box.height) {
+    return [{ left: box.left, top: box.top, width: box.width, height: box.height }]
+  }
+  const height = Math.round(lineHeight)
+  return [{ left: box.left, top: box.top + (box.height - height) / 2, width: box.width, height }]
+}
+
+/**
  * 块选区的色带矩形（ADR-0065 D3）：与文本选区**同一种行带口径** —— 只覆盖文字行盒，
  * 不铺满整块高度。
  *
@@ -646,7 +668,7 @@ function lineRectsBetween(first: Text, last: Text): RawRect[] {
  * - 表格 / 代码块等内嵌可见内容：内容区整块（内容本身占满行宽，逐行切没有意义）
  * - 分割线：渲染盒 `.divider-render`（24px，竖直居中）—— 没有文字行盒，用它顶替，
  *   高度与文字行带一致；量不到时回退块盒
- * - 空白块 / 量不出行盒：内容区行盒（一条行带，选中态仍可见）
+ * - 空白块 / 量不出行盒：内容区里居中一条行带（见 `centeredLineBand`）
  *
  * 返回的是**墨迹**矩形（左缘 = 行内文字起点）；横向撑到整行（入口格左缘 → 块右缘）
  * 属绘制口径，由 BlockList 负责。
@@ -672,7 +694,7 @@ export function blockInkRects(blockEl: HTMLElement): SelectionRect[] {
   const first = firstTextNode(root)
   const last = lastTextNode(root)
   const lineRects = first && last ? lineRectsBetween(first, last) : []
-  if (lineRects.length === 0) return boxRect(box)
+  if (lineRects.length === 0) return centeredLineBand(root, box)
   // 行带高度取本块最高行矩形（同一字体/行高，逐行等高）；chip 内层盒偏矮由 normalize 补齐
   return normalizeLineRects(lineRects, Math.max(...lineRects.map((r) => r.height)))
 }

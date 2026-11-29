@@ -603,6 +603,16 @@ describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', 
     expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 24 }])
   })
 
+  test('空白块：行高量得出时按行高居中（与有字块同高同位，块间隙才一致）', () => {
+    const el = blockEl('<div class="block-text"><span></span></div>', 0)
+    el.setAttribute('data-h', '28') // 内容区 28 高（比行带高 4，旧实现正是量这一整盒）
+    el.querySelector('.block-text span')!.appendChild(document.createTextNode(''))
+    ;(el.querySelector('.block-text') as HTMLElement).style.lineHeight = '24.4px'
+
+    // 行高 24.4 → 取整 24，竖直居中于 0..28 → top 2（有字块的带也是块顶 +2）
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 2, width: 500, height: 24 }])
+  })
+
   test('代码块（内嵌可见内容）：内容区整块，不逐行切', () => {
     const el = blockEl('<div class="cm-editor"><div>const a = 1</div></div>')
     expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 24 }])

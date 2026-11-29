@@ -398,12 +398,14 @@ $block-entry-corner-height: 12px;
 // ===== 分割线块（无光标叶块）=====
 // 可见 1px、可点 24px：热区不足时点击会滑到相邻段落，表现为「点不准、光标乱跳」。
 // 通栏细实线：与正文列同宽（挂在 .block-content 内，左边界即正文起点）。
-// content 恒为空，不承载任何文字；上下留白走 space token，避免硬编码。
+// content 恒为空，不承载任何文字。上下留白取**半个 spacing 步长**（2px）：普通行高 30px，
+// 分割线要与之等高（渲染盒 24 + 2×2），否则它那一行会比邻居高 20px —— 块选区色带
+// 是按行高居中的，行高一不同，前后间隙就比别的块大一截（16px vs 6px）。
 .divider-render {
   display: flex;
   align-items: center;
   height: 24px;
-  margin: var(--space-3) 0;
+  margin: calc(var(--space-1) / 2) 0;
   cursor: default;
   outline: none;
 }
