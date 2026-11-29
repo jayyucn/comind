@@ -1156,21 +1156,16 @@ function refreshBlockSelection() {
     // 只量视口内的块：覆盖层是 fixed 定位，屏外的色带本来也看不见；超长页面
     // Ctrl+A 全选 + 滚动时（滚动会触发重算），省掉整页 Range 测量。
     if (box.bottom < 0 || box.top > window.innerHeight) continue
-    // 入口格（胶囊 / chevron）悬在 `.block` 盒外（`.block-bullet { margin-left: -64px }`）：
-    // 色带只按墨迹宽度画会让左缘贴住正文，左侧入口格留下一条未着色的空白 ——
-    // 观感就是「选区只罩住了 block-content」。故横向一律撑到「入口格左缘 → 块右缘」。
-    // 挂在本行 `.block-row` 内（子树在 `.block-children`，是 `.block` 的兄弟节点，
-    // 不会被这里命中），`:scope` 保证量的是本块自己的入口格。
-    const entry = el.querySelector<HTMLElement>(':scope > .block-row .block-bullet')
-    const er = entry?.getBoundingClientRect()
-    const left = er && er.width > 0 ? Math.min(box.left, er.left) : box.left
-    const width = box.right - left
-    if (!(width > 0)) continue
     // 纵向只取行带（ADR-0065 D3 勘误）：与文本选区同一种细色带，不铺整块高度 ——
     // 整块量法会把子树全高、行间留白一并染上，Ctrl+A×2 时整页被实心色填满。
+    // 横向左缘用**行带自己的左缘**（= 文字墨迹起点，与 `.text-selection-rect` 同起点），
+    // 不把左侧入口格（`.block-bullet`，悬在 `.block` 盒外）染上、也不从 `.block` 盒左缘
+    // 起（那里比文字还靠左几像素，色带会拖到正文前方的空白里）；右界到块盒右缘。
     for (const ink of blockInkRects(el)) {
       if (!(ink.height > 0)) continue
-      rects.push({ left, top: ink.top, width, height: ink.height })
+      const width = box.right - ink.left
+      if (!(width > 0)) continue
+      rects.push({ left: ink.left, top: ink.top, width, height: ink.height })
     }
   }
   blockSelectionRects.value = mergeSelectionRects(rects)

@@ -612,4 +612,20 @@ describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', 
     const el = blockEl('<div class="image-block"><img src="a.png"></div>')
     expect(blockInkRects(el)).toEqual([])
   })
+
+  test('分割线：量渲染盒（24px，与文字行带同高），不量 50px 的块盒', () => {
+    const el = blockEl('<div class="divider-render"><div class="divider-line"></div></div>')
+    const ink = el.querySelector<HTMLElement>('.divider-render')!
+    const rectOf = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left, top, width, height, x: left, y: top,
+        right: left + width, bottom: top + height,
+        toJSON: () => ({}),
+      }) as DOMRect
+    // 真机形态：块盒 50 高（含上下留白），渲染盒 24 高、竖直居中
+    Object.defineProperty(el, 'getBoundingClientRect', { configurable: true, value: () => rectOf(100, 0, 500, 50) })
+    Object.defineProperty(ink, 'getBoundingClientRect', { configurable: true, value: () => rectOf(100, 13, 500, 24) })
+
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 13, width: 500, height: 24 }])
+  })
 })

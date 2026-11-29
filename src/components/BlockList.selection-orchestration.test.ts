@@ -1055,10 +1055,9 @@ describe('BlockList 编排豁免门（#92）', () => {
 //
 // 覆盖层的矩形由 BlockList 量 DOM 得出（jsdom 无布局，这里给被测元素钉死矩形）。
 // 锁两条不变量：
-// 1. 横向必须罩住**整行**：入口格（胶囊 / chevron）是悬在 `.block` 盒外的
-//    （`.block-bullet { margin-left: -64px }`）—— 只量墨迹会让左缘贴住正文，
-//    观感是「选区只罩住了 block-content」。
-// 2. 纵向只取**文字行带**（与文本选区同一种细色带），不铺整块高度。
+// 1. 纵向只取**文字行带**（与文本选区同一种细色带），不铺整块高度。
+// 2. 横向从**文字墨迹左缘**起（与 `.text-selection-rect` 同起点），右界到块盒右缘；
+//    左侧入口格（悬在 `.block` 盒外的 `.block-bullet`）不染色。
 describe('块选区覆盖层几何', () => {
   function rectOf(left: number, top: number, width: number, height: number): DOMRect {
     return {
@@ -1069,7 +1068,7 @@ describe('块选区覆盖层几何', () => {
     } as DOMRect
   }
 
-  test('横向罩住入口格、纵向只取文字行带（不铺整块）', async () => {
+  test('纵向只取文字行带、横向从文字左缘起（不染入口格）', async () => {
     const store = useBlockStore()
     const pageId = 'page-block-mask'
 
@@ -1080,18 +1079,12 @@ describe('块选区覆盖层几何', () => {
 
     const el = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${a.id}"]`)
     expect(el).toBeTruthy()
-    const bullet = el!.querySelector<HTMLElement>(':scope > .block-row .block-bullet')
-    expect(bullet).toBeTruthy()
 
-    // 行带模型：块盒 594..1266（宽 672，高 30），入口格悬在左侧 530..594（宽 64）；
-    // 文字行盒 103..127（高 24）—— 块盒比行盒高出的 6px 留白不该上色
+    // 行带模型：块盒 594..1266（宽 672，高 30）；文字行盒 600..900、103..127（高 24）
+    // —— 块盒比行盒高出的 6px 留白、以及块盒左缘到文字之间的 6px 缩进都不上色
     Object.defineProperty(el!, 'getBoundingClientRect', {
       configurable: true,
       value: () => rectOf(594, 100, 672, 30),
-    })
-    Object.defineProperty(bullet!, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => rectOf(530, 100, 64, 30),
     })
     // jsdom 未实现 Range.getClientRects：注入「文字行盒」，块内行矩形即高 24 那一条
     const realGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
@@ -1107,8 +1100,10 @@ describe('块选区覆盖层几何', () => {
 
       const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(1)
-      expect(masks[0].style.left).toBe('530px')
-      expect(masks[0].style.width).toBe('736px')
+      // 左缘 = 文字行盒左缘 600（不是块盒 594，也不是入口格 530）
+      expect(masks[0].style.left).toBe('600px')
+      // 宽度 = 块盒右缘 1266 - 文字左缘 600
+      expect(masks[0].style.width).toBe('666px')
       // 高度 = 文字行盒 24（不是块盒 30）：整块量法会把行间留白一并染上
       expect(masks[0].style.top).toBe('103px')
       expect(masks[0].style.height).toBe('24px')

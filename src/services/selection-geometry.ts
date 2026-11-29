@@ -644,7 +644,8 @@ function lineRectsBetween(first: Text, last: Text): RawRect[] {
  * 非文字块的兜底与 `selectionClientRects` 同源，保证两套选区观感不打架：
  * - 图片块：不铺色带（选中态由 ImageRender 自身描边表达）
  * - 表格 / 代码块等内嵌可见内容：内容区整块（内容本身占满行宽，逐行切没有意义）
- * - 分割线：整块盒（与点击选中同观感，量 `.block` 盒含 bullet 槽位）
+ * - 分割线：渲染盒 `.divider-render`（24px，竖直居中）—— 没有文字行盒，用它顶替，
+ *   高度与文字行带一致；量不到时回退块盒
  * - 空白块 / 量不出行盒：内容区行盒（一条行带，选中态仍可见）
  *
  * 返回的是**墨迹**矩形（左缘 = 行内文字起点）；横向撑到整行（入口格左缘 → 块右缘）
@@ -659,6 +660,11 @@ export function blockInkRects(blockEl: HTMLElement): SelectionRect[] {
 
   if (isAtomicTextBlock(blockEl) || hasEmbeddedContent(root)) return boxRect(box)
   if (isDividerBlock(root)) {
+    // 分割线没有文字行盒，量它的渲染盒（`.divider-render`：24px，竖直居中于块内）——
+    // 高度与文字行带一致，Ctrl+A×2 时不会在整片细色带里插进一条两倍高的宽带。
+    const ink = root.querySelector<HTMLElement>('.divider-render')
+    const inkBox = ink?.getBoundingClientRect()
+    if (inkBox && inkBox.width > 0 && inkBox.height > 0) return boxRect(inkBox)
     const blockBox = blockEl.getBoundingClientRect()
     return boxRect(blockBox.width > 0 && blockBox.height > 0 ? blockBox : box)
   }
