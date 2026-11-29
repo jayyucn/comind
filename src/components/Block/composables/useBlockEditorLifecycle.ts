@@ -16,7 +16,6 @@ import { useRelationshipMenu } from '../../../composables/useRelationshipMenu'
 import { blockOffsetFromPoint, caretBlockOffsetFromDomSelection, SELECTION_IGNORE_SELECTOR } from '../../../services/selection-geometry'
 import type { useBlockStore } from '../../../stores/blocks'
 import type { useEditorStore } from '../../../stores/editor'
-import type { usePageStore } from '../../../stores/pages'
 import { useTagsStore } from '../../../stores/tags'
 import type { BlockTypeEditorExposed } from '../../../types/block-type'
 import { calloutToneOf } from '../../../utils/callout'
@@ -135,7 +134,6 @@ interface UseBlockEditorLifecycleOptions {
   collapsed: Ref<boolean>
   blockStore: ReturnType<typeof useBlockStore>
   editorStore: ReturnType<typeof useEditorStore>
-  pageStore: ReturnType<typeof usePageStore>
   relationshipCleanup: ReturnType<typeof useBlockRelationshipCleanup>
   selection?: CrossBlockSelection | null
   /** 所属 pane id（由 ViewHost provide 下发）。双 pane 同页靠它区分活动块。无则退化为全局口径。 */
@@ -151,7 +149,6 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     collapsed,
     blockStore,
     editorStore,
-    pageStore,
     relationshipCleanup,
     selection = null,
     paneId = null,
@@ -747,17 +744,9 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
       if (target.closest('.block-tag')) return
     }
 
-    if (e.ctrlKey || e.metaKey) {
-      // 「页面」列的 Ctrl/Cmd+Click = 在另一栏打开该页（ADR-0059），是**单元格手势**，
-      // 不该顺带切整块选中（ADR-0035 D6）：否则点一下页面列就把整块染进蓝色选区。
-      // 让位范围只限这一处——查询块其余区域（表头空白、其它列）的 ctrl 仍按原语义切块多选。
-      if (isQueryBlock && target.closest('.source-page-cell')) return
-      if (selection) {
-        selection.toggleBlock(blockId.value, pageStore.currentPageId)
-        e.preventDefault()
-      }
-      return
-    }
+    // Ctrl/Cmd+Click 不再切整块选中（该手势已下线）：落到下方普通点击路径，
+    // 保持「激活块 + 落光标」的默认语义。Ctrl+Click 的特化语义仍在点击侧，不受影响
+    // ——页面列 / wiki link 的「在另一栏打开」（ADR-0059）、外链 chip 打开（ADR-0069 D4）。
 
     // shift+click（ADR-0035 D10）三分支：① 有文本选区 → 延伸（head 无效时仍 return，
     // mouseup 侧对 shift 豁免清除，保住既有选区）；② 无选区但有光标 → 从光标起选；

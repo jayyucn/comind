@@ -84,10 +84,6 @@ function onMousedown(e: MouseEvent) {
     focusNeighbor('bottom')
     return
   }
-  if (e.ctrlKey || e.metaKey) {
-    selection?.toggleBlock(props.blockId, pageId.value)
-    return
-  }
   selectSelf()
 }
 

@@ -41,7 +41,7 @@
 
 | 选区 | 含义 | 手势 | 用途 |
 |------|------|------|------|
-| 块选区（Block Selection） | block id 集合 | Ctrl/Cmd+Click 切换；**拖属性区** | block 复制/粘贴/删除 |
+| 块选区（Block Selection） | block id 集合 | **拖属性区**；`Ctrl+Shift+A` 全选（~~Ctrl/Cmd+Click 切换~~ 2026-11-30 下线，见 D6 勘误） | block 复制/粘贴/删除 |
 | 文本选区（Text Range） | 跨块字符范围 | 内容区**拖拽**；Shift+Click 延伸（D10） | 文本复制/删除（D8） |
 
 - 同一时刻至多一种生效；进入其一清除另一。
@@ -81,6 +81,7 @@ type BlockSelection = Set<string>  // block id 集合（沿用 anchorIds/selecte
   - `.block` 根挂 `onBlockMousedown`：仅左键 + `Ctrl/Cmd`，带**归属守卫**（`closest('[data-block-id]')` 防子块冒泡越权），并排除 `.block-content`（该区已被各类型的 mousedown 钩子占用）/ `.block-bullet` / 自交互元素（link / rel-type-label / date-ref / property-item）。
   - `.block-properties` 补 `min-height: $space-2`（8px），使块下方成为恒存在可点带；其左缘 = 块左缘 + 20px，**天然避开 bullet 列**。代价：每块行距 29 → 37px。
   - **不做**拖拽式范围选块（手势集合只扩 Ctrl/Cmd+Click）。
+- **勘误（2026-11-30）**：`Ctrl/Cmd+Click` 切块选中的手势**整体下线**——`.block` 上不再挂块级 mousedown 命中面，内容区 mousedown 的 ctrl 分支与分割线的 ctrl 分支同步删除；`Ctrl/Cmd+Click` 落回普通点击语义。块选区入口只剩：**拖属性区/字段带**、`Ctrl+Shift+A` 全选、图片与分割线单击。`Ctrl+Click` 的其它语义不受影响（页面引用 / wiki link 在另一 pane 打开 ADR-0059、外链 chip 打开 ADR-0069 D4）。
 
 ### D7：范围外（本轮不做）
 

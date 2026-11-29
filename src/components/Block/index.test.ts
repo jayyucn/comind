@@ -921,19 +921,17 @@ describe('块入口胶囊悬停即开菜单（不必点击）', () => {
   })
 })
 
-// ── 块选区命中面：Ctrl/Cmd+Click 覆盖整块行（内容区以外） ──
+// ── Ctrl/Cmd+Click 不再切块选中（该手势已下线） ──
 //
 // 注意：jsdom 无布局，`trigger` 直接派发事件，不校验元素可命中面积。
-// 这里锁的是**分发逻辑**（谁接管、谁不接管、有没有重复触发）；
-// 「属性区在无属性块上高度为 0 导致真实鼠标点不到」属几何问题，需真机取证。
+// 这里锁的是**分发逻辑**（谁接管、谁不接管）。
 
-describe('块选区命中面：Ctrl/Cmd+Click 覆盖整块行非内容区', () => {
+describe('Ctrl/Cmd+Click 不再切换整块选中', () => {
   const PAGE_ID = 'p1'
   const BLOCK_ID = 'b1'
 
   let blockStore: ReturnType<typeof useBlockStore>
   let pageStore: ReturnType<typeof usePageStore>
-  let fieldValueStore: ReturnType<typeof useFieldValueStore>
   let selectionStub: {
     toggleBlock: ReturnType<typeof vi.fn>
     isBlockSelected: ReturnType<typeof vi.fn>
@@ -950,14 +948,7 @@ describe('块选区命中面：Ctrl/Cmd+Click 覆盖整块行非内容区', () =
     },
     setup(_, { expose }) {
       expose({ getContainerEl: () => null })
-      return () =>
-        h('div', { class: 'block-children' }, [
-          h('div', { class: 'block', 'data-block-id': 'child-1' }, [
-            h('div', { class: 'block-row' }, [
-              h('div', { class: 'block-body' }, [h('div', { class: 'block-content' })])
-            ])
-          ])
-        ])
+      return () => h('div', { class: 'block-children' })
     }
   })
 
@@ -982,7 +973,6 @@ describe('块选区命中面：Ctrl/Cmd+Click 覆盖整块行非内容区', () =
     }]
     pageStore = usePageStore()
     Object.defineProperty(pageStore, 'currentPageId', { value: PAGE_ID, configurable: true })
-    fieldValueStore = useFieldValueStore()
     selectionStub = {
       toggleBlock: vi.fn(),
       isBlockSelected: vi.fn(() => false),
@@ -990,85 +980,28 @@ describe('块选区命中面：Ctrl/Cmd+Click 覆盖整块行非内容区', () =
     }
   })
 
-  it('Ctrl+Click 属性区（无属性时其高度为 0，但落点仍在本块内）→ 切换整块选中', async () => {
+  it('Ctrl+Click 属性区 → 不切块选中', async () => {
     const wrapper = mountBlock()
     await flushPromises()
     await wrapper.find('.block-properties').trigger('mousedown', { ctrlKey: true })
-    expect(selectionStub.toggleBlock).toHaveBeenCalledWith(BLOCK_ID, PAGE_ID)
+    expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('Ctrl+Click 缩进行空白（.block-indent）→ 切换整块选中', async () => {
+  it('Cmd+Click（metaKey）缩进行空白 → 不切块选中', async () => {
     const wrapper = mountBlock()
     await flushPromises()
-    await wrapper.find('.block-indent').trigger('mousedown', { ctrlKey: true })
-    expect(selectionStub.toggleBlock).toHaveBeenCalledWith(BLOCK_ID, PAGE_ID)
+    await wrapper.find('.block-indent').trigger('mousedown', { metaKey: true })
+    expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('Cmd+Click（metaKey）同样生效', async () => {
-    const wrapper = mountBlock()
-    await flushPromises()
-    await wrapper.find('.block-properties').trigger('mousedown', { metaKey: true })
-    expect(selectionStub.toggleBlock).toHaveBeenCalledWith(BLOCK_ID, PAGE_ID)
-    wrapper.unmount()
-  })
-
-  it('Ctrl+Click 内容区 → 仍走既有路径，且只切换一次（不重复）', async () => {
-    const wrapper = mountBlock()
-    await flushPromises()
-    await wrapper.find('.block-content').trigger('mousedown', { ctrlKey: true })
-    expect(selectionStub.toggleBlock).toHaveBeenCalledTimes(1)
-    expect(selectionStub.toggleBlock).toHaveBeenCalledWith(BLOCK_ID, PAGE_ID)
-    wrapper.unmount()
-  })
-
-  it('无修饰键点属性区 → 不切换选中，仍走属性区起拖（ADR-0035 D6）', async () => {
+  it('无修饰键点属性区 → 仍以字段区为块选区起点（拖选语义保留，ADR-0035 D6）', async () => {
     const wrapper = mountBlock()
     await flushPromises()
     await wrapper.find('.block-properties').trigger('mousedown')
     expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
     expect(selectionStub.startTracking).toHaveBeenCalledWith(BLOCK_ID, true)
-    wrapper.unmount()
-  })
-
-  it('Ctrl+Click bullet 区 → 不切换（Sortable 手柄 / BlockModal 语义）', async () => {
-    const wrapper = mountBlock()
-    await flushPromises()
-    await wrapper.find('.block-bullet').trigger('mousedown', { ctrlKey: true })
-    expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('Ctrl+Click 自交互元素（字段内联项）→ 不切换，保留其自身语义', async () => {
-    const wrapper = mountBlock()
-    await flushPromises()
-    // 挂载后再注入字段值：loadBlockFieldValues 会整体替换 fieldValuesByBlock 的 Map，
-    // 挂载前 set 进去的条目会被丢掉
-    fieldValueStore.fieldValuesByBlock.set(BLOCK_ID, [{
-      id: 'fv-1', block_id: BLOCK_ID, field_definition_id: 'fd-status', key: 'status', value_json: '"Doing"',
-      value_type: 'string', seq: 0, created_at: 0, updated_at: 0, version: 0, deleted_at: null
-    }])
-    await flushPromises()
-    // 锚点从行内属性 chip 改为字段内联项（.property-inline-item）：行内 chips 渲染位
-    // 已随 ADR-0050 D20 下线，而块内容区（.block-content）本身要接Ctrl+Click 切块、
-    // 不属自交互元素。验的是同一条不变量——落在 SELF_INTERACTIVE_SELECTOR 里的元素
-    // 上 Ctrl+Click 不得触发块切换（守卫见 index.vue）。用 status：它是
-    // between-bullet-content 内联槽渲染的字段，定义来自系统 seed，无需 RPC 即可取到。
-    const inline = wrapper.find('.property-inline-item')
-    expect(inline.exists()).toBe(true)
-    await inline.trigger('mousedown', { ctrlKey: true })
-    expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('Ctrl+Click 子块区域 → 归属守卫：不越权切换祖先块', async () => {
-    const wrapper = mountBlock()
-    await flushPromises()
-    const childBody = wrapper.find('[data-block-id="child-1"] .block-body')
-    expect(childBody.exists()).toBe(true)
-    await childBody.trigger('mousedown', { ctrlKey: true })
-    expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

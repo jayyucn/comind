@@ -239,7 +239,7 @@ export function useCrossBlockSelection() {
         ids.add(id)
       }
     }
-    // Ctrl+Click 切换即固化块选区（文本选区随之失效）
+    // 块选中切换即固化块选区（文本选区随之失效）
     transition({ kind: 'block', ids, phase: 'committed' })
   }
 
