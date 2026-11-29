@@ -56,7 +56,7 @@ import { useTagsStore } from './tags'
  * （存活判定口径 = 操作后本页 typed-link 存留）再应用结构变更。
  */
 export interface TextRangeDeletionPlan {
-  /** 整块消失、交由清理收口删除的中间块 */
+  /** 整块消失、交由清理收口删除的块：中间块 + 被完整选中的原子端块（图片/分割线） */
   middleBlockIds: string[]
   /** 块本身消失但内容部分转移（merge 的 source 块）：清理时不按整块内容提取、也不算存活 */
   mergedAwayBlockId: string | null
@@ -174,6 +174,11 @@ export interface PasteOutcome {
    * 调用方据此把源页与目标页的撤销步配成一步（`linkCrossPageStep`）。
    */
   movedFromPageId: string | null
+}
+
+/** 无文本、整块参与选区的原子块：端点落在其上时没有可裁的字符，整块随选区消失 */
+function isAtomicTextlessBlock(block: Block): boolean {
+  return block.type === 'image' || block.type === 'divider'
 }
 
 export const useBlockStore = defineStore('blocks', () => {
@@ -1357,11 +1362,12 @@ export const useBlockStore = defineStore('blocks', () => {
       }
     }
 
-    // 端点落在非文本块上：该块原样保留，只裁剪另一端的文本块
+    // 端点落在非文本块上：可裁的只有文本端；无文本的原子端块（图片/分割线）整块入选，
+    // 随选区一起消失（与中间块同出口）。代码块等有内容但不可切分的块仍原样保留。
     if (!startIsText) {
       const content = endBlock.content.slice(hi)
       return {
-        middleBlockIds,
+        middleBlockIds: isAtomicTextlessBlock(startBlock) ? [startBlock.id, ...middleBlockIds] : middleBlockIds,
         mergedAwayBlockId: null,
         contentAfter: { [endBlock.id]: content },
         contentAfterMarks: {
@@ -1378,7 +1384,7 @@ export const useBlockStore = defineStore('blocks', () => {
     if (!endIsText) {
       const content = startBlock.content.slice(0, lo)
       return {
-        middleBlockIds,
+        middleBlockIds: isAtomicTextlessBlock(endBlock) ? [...middleBlockIds, endBlock.id] : middleBlockIds,
         mergedAwayBlockId: null,
         contentAfter: { [startBlock.id]: content },
         contentAfterMarks: {

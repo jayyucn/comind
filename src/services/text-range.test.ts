@@ -80,6 +80,14 @@ describe('textRangeToText', () => {
     )
   })
 
+  test('端点落在图片块上：图片整块输出（偏移无意义，与删除口径一致）', () => {
+    const bs = blocks([
+      { id: 'a', content: 'hello' },
+      { id: 'img', content: '![alt](url)', type: 'image' },
+    ])
+    expect(textRangeToText(bs, range(offset('a', 2), offset('img', 0)))).toBe('llo\n![alt](url)')
+  })
+
   test('offset 落在块边界（0 / content.length）时行为正确', () => {
     const bs = blocks([
       { id: 'a', content: 'aaa' },

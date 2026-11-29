@@ -178,12 +178,13 @@ function tableBlockText(block: Block): string {
 
 /**
  * 单块取文。`from` / `to` 为渲染文本偏移，null 表示取该侧到块边界。
- * 表格块忽略偏移（原子不可切分），直接给整表。
+ * 表格块忽略偏移（原子不可切分），直接给整表；图片/分割线同理——端点落在
+ * 这类无文本块上时整块入选（与删除口径一致），偏移没有可切分的语义。
  */
 function sliceBlockText(block: Block, from: number | null, to: number | null): string {
   if (block.type === 'table') return tableBlockText(block)
-  // 分割线没有可切分的文本：整块入选时保留块语义（三个短横线），不复制成空行
-  if (block.type === 'divider') return from === null && to === null ? '---' : ''
+  if (block.type === 'image') return block.content
+  if (block.type === 'divider') return '---'
   const lo = from === null ? 0 : renderedOffsetToEncodedOffset(block.content, block.renderSegments, from)
   const hi = to === null
     ? block.content.length

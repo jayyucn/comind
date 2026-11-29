@@ -947,7 +947,7 @@ describe('updateBlockContent - dateRef 自动标记 Todo', () => {
 // ============================================================
 // deleteTextRange - 跨块文本选区删除（#95）
 // 决定表：裁剪 + 端点合并；生存者 = 文档序靠前的头块；
-// 中间整块连子树删；非文本块端点原样保留
+// 中间整块连子树删；图片/分割线端点无文本可裁，整块随选区删除
 // cursorPos 口径 = ProseMirror position（文本偏移 + 1），同 mergeWithPrevious
 // ============================================================
 /**
@@ -1081,7 +1081,7 @@ describe('deleteTextRange - 文本选区删除（#95）', () => {
     expect(result).toEqual({ id: a.id, cursorPos: 1 })
   })
 
-  test('端点落在图片块上：图片块原样保留，只裁剪另一端的文字块', async () => {
+  test('端点落在图片块上：图片整块随选区删除，另一端照常裁剪', async () => {
     const store = useBlockStore()
     const pageId = 'page-textdel-7'
 
@@ -1093,10 +1093,11 @@ describe('deleteTextRange - 文本选区删除（#95）', () => {
       head: { blockId: img.id, offset: 0 },
     })
 
-    expect(store.blocks.find(x => x.id === img.id)?.content).toBe('img://a.png')
+    // 图片块无文本可裁：端点落在其上即整块入选，与中间块同出口删除
+    expect(store.blocks.find(x => x.id === img.id)).toBeUndefined()
     expect(store.blocks.find(x => x.id === a.id)?.content).toBe('he')
     expect(result).toEqual({ id: a.id, cursorPos: 3 })
-    expect(store.blocks.filter(x => x.pageId === pageId)).toHaveLength(2)
+    expect(store.blocks.filter(x => x.pageId === pageId)).toHaveLength(1)
   })
 
   test('图片块夹在中间：整块连子块删掉', async () => {
@@ -1288,7 +1289,7 @@ describe('planTextRangeDeletion - 删除计划形状（#100）', () => {
     expect(plan!.cursor).toEqual({ id: a.id, cursorPos: 2 })
   })
 
-  test('端点为非文本块：非文本端不产生片段也不被裁，另一端照常', async () => {
+  test('端点落在图片块上：图片进整删集合、不产生片段，另一端照常裁剪', async () => {
     const store = useBlockStore()
     const pageId = 'page-textplan-4'
 
@@ -1300,6 +1301,7 @@ describe('planTextRangeDeletion - 删除计划形状（#100）', () => {
       head: { blockId: img.id, offset: 0 },
     })
 
+    expect(plan!.middleBlockIds).toEqual([img.id])
     expect(plan!.mergedAwayBlockId).toBeNull()
     expect(plan!.contentAfter).toEqual({ [a.id]: 'he' })
     expect(plan!.vanishedFragments).toEqual([{ blockId: a.id, text: 'llo' }])

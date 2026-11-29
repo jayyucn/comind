@@ -31,6 +31,12 @@ describe('parseExternalPaste — 纯文本', () => {
     expect(forest.map(b => b.type)).toEqual(['text', 'divider', 'text', 'divider', 'text'])
   })
 
+  test('整行 Markdown 图片还原为 image 块（跨块选区复制图片后粘回仍是图片）', () => {
+    const forest = parseExternalPaste({ plain: '上文\n![图](asset://abc)\n下文' })
+    expect(forest.map(b => b.type)).toEqual(['text', 'image', 'text'])
+    expect(forest[1].content).toBe('![图](asset://abc)')
+  })
+
   test('每行 trim 且跳过空行', () => {
     const forest = parseExternalPaste({ plain: '  a  \n\n\nb\n   \n' })
     expect(forest.map(b => b.content)).toEqual(['a', 'b'])

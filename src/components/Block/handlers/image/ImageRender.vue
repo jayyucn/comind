@@ -9,7 +9,7 @@
  * - 解析 content（![alt](asset://id) | ![alt](url)）渲染图片
  * - 对齐（block.format.align）+ 行内尺寸（block.format.width/height）
  * - hover 工具栏：放大查看 / 复制图片 / 添加描述 / 裁剪 / 替换 / 删除 / 左中右对齐
- * - 选中（块选区）后显示包围边框 + 四角圆点，可拖拽缩放行内尺寸
+ * - 选中（块选区 / 跨块文本选区）后显示包围边框 + 四角圆点，可拖拽缩放行内尺寸
  * - 放大查看打开 ImageLightbox（全屏，临时视图变换）
  * - 裁剪：图片上直接出现裁剪框（拖拽移动 / 四角缩放），工具栏换成 取消 / 确认
  */
@@ -104,8 +104,10 @@ watch(
 
 // ── 选区 ──
 const isSelected = computed(() => selection?.isBlockSelected(props.blockId) ?? false)
-// 文本拖拽选区内：只给描边（不铺选区色带、不出缩放手柄），与块选中态的边框一致
+// 文本拖拽选区内：只给描边（不铺选区色带），与块选中态的边框一致
 const isInTextRange = computed(() => selection?.isBlockInTextRange(props.blockId) ?? false)
+// 缩放手柄：点击选中与拖拽选中一视同仁
+const showResizeHandles = computed(() => isSelected.value || isInTextRange.value)
 const pageId = computed(() => blockStore.getBlock(props.blockId)?.pageId ?? '')
 
 // ── 对齐 / 尺寸 ──
@@ -611,8 +613,8 @@ defineExpose({
         </div>
       </div>
 
-      <!-- 选中态：四角圆点手柄 -->
-      <template v-if="isSelected && !cropOpen">
+      <!-- 选中态：四角圆点手柄（点击选中与拖拽选中一致） -->
+      <template v-if="showResizeHandles && !cropOpen">
         <span
           class="resize-handle nw"
           @mousedown.stop.prevent="startResize('nw', $event)"

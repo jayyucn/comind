@@ -34,6 +34,13 @@ function divider(): BlockClipPayload {
   return { content: '', type: 'divider', format: null, properties: null, children: [] }
 }
 
+/** 整行就是一个 Markdown 图片：还原为 image 块（跨块文本选区复制图片后粘回仍是图片） */
+const IMAGE_LINE_REGEX = /^!\[[^\]]*\]\([^)]+\)$/
+
+function image(content: string): BlockClipPayload {
+  return { content, type: 'image', format: null, properties: null, children: [] }
+}
+
 /**
  * 连续分割线合并为一条（需求 6.5：同一位置不允许连续出现两块）。
  * 插入侧还会与既有相邻块去重，这里先收口剪贴板内部的多条。
@@ -70,6 +77,7 @@ function parsePlainText(text: string): BlockClipPayload[] {
     const line = lines[index]!.trim()
     // 单独一行的三个短横线 → 分割线（本仓标题只认 `#` 前缀，不存在 setext 歧义）
     if (isDividerShortcut(line)) out.push(divider())
+    else if (IMAGE_LINE_REGEX.test(line)) out.push(image(line))
     else if (line) out.push(bullet(line))
     index++
   }

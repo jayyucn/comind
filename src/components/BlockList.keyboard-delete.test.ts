@@ -296,6 +296,30 @@ describe('BlockList 删除键四格分派（#95 / #96）', () => {
     wrapper.unmount()
   })
 
+  test('文本选区终点落在图片块：图片整块随选区删除（无文本可裁）', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-keydel-text-img'
+
+    const a = await store.createBlock({ pageId, content: 'head' })
+    const img = await store.createBlock({ pageId, content: '![x](asset://img)', type: 'image' })
+
+    const wrapper = mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    selection.startTextTracking({ blockId: a.id, offset: 1 }, { x: 0, y: 0 })
+    selection.updateTextDrag({ blockId: img.id, offset: 0 })
+    selection.finalizeTextDrag()
+
+    const ev = dispatchDeleteKey('Backspace')
+    await flushAsync()
+
+    expect(ev.defaultPrevented).toBe(true)
+    expect(store.blocks.find(x => x.id === img.id)).toBeUndefined()
+    expect(store.blocks.find(x => x.id === a.id)?.content).toBe('h')
+    expect(selection.textRange.value).toBeNull()
+
+    wrapper.unmount()
+  })
+
   test('文本选区跨端点片段：被裁片段进入清理的目标提取（#100 接线证据）', async () => {
     const store = useBlockStore()
     const pageId = 'page-keydel-text-frag'
