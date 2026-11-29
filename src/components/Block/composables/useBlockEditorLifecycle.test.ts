@@ -133,7 +133,11 @@ describe('useBlockEditorLifecycle', () => {
     mapOffsetSpy.mockImplementation(actualMapOffset.fn!)
   })
 
-  function setup(selection?: { startTextTracking: (a: unknown, p: unknown) => void; toggleBlock: () => void }) {
+  function setup(selection?: {
+    startTextTracking: (a: unknown, p: unknown) => void
+    toggleBlock: () => void
+    selectBlocks?: (ids: Iterable<string>) => void
+  }) {
     const blockStore = useBlockStore()
     const editorStore = useEditorStore()
     const pageStore = usePageStore()
@@ -218,49 +222,105 @@ describe('useBlockEditorLifecycle', () => {
     })
   })
 
-  describe('分割线：无光标叶块的键盘路径', () => {
+  describe('相邻无文本编辑态叶块（image / divider）：先选中，再按一次才删', () => {
     const dividerBlock = {
       id: 'd1', pageId: 'p1', parentId: null, pos: 0,
       content: '', format: {}, type: 'divider', createdAt: 0, updatedAt: 0
     }
+    const imageBlock = {
+      id: 'i1', pageId: 'p1', parentId: null, pos: 0,
+      content: '![x](asset://img)', format: {}, type: 'image', createdAt: 0, updatedAt: 0
+    }
 
-    it('下方段落行首退格：只删分割线，不合并文本，光标留在原文字位置（验收 3）', async () => {
-      const { lifecycle, blockStore, editorRef } = setup()
-      vi.spyOn(blockStore, 'findPreviousVisibleBlock').mockReturnValue(dividerBlock as any)
-      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
-      const mergeSpy = vi.spyOn(blockStore, 'mergeWithPrevious')
-      const focus = vi.fn()
-      editorRef.value = {
+    function setupWithNeighbor(prev: unknown, next?: unknown) {
+      const selectBlocks = vi.fn()
+      const ctx = setup({ startTextTracking: vi.fn(), toggleBlock: vi.fn(), selectBlocks })
+      vi.spyOn(ctx.blockStore, 'findPreviousVisibleBlock').mockReturnValue(prev as never)
+      vi.spyOn(ctx.blockStore, 'findNextVisibleBlock').mockReturnValue(next as never)
+      ctx.editorRef.value = {
         getText: () => 'hello',
         markSaved: vi.fn(),
         cancelDebouncedSave: vi.fn(),
-        focus,
+        focus: vi.fn(),
       } as never
+      return { ...ctx, selectBlocks }
+    }
+
+    it('行首退格前邻分割线：不删线、不合并，分割线进入块选区', async () => {
+      const { lifecycle, blockStore, editorStore, selectBlocks } = setupWithNeighbor(dividerBlock)
+      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
+      const mergeSpy = vi.spyOn(blockStore, 'mergeWithPrevious')
+      const deactivateSpy = vi.spyOn(editorStore, 'deactivateBlock').mockImplementation(() => {})
 
       await lifecycle.handleMerge()
 
-      expect(deleteSpy).toHaveBeenCalledWith('d1')
+      expect(deleteSpy).not.toHaveBeenCalled()
       expect(mergeSpy).not.toHaveBeenCalled()
-      expect(focus).toHaveBeenCalledWith(1)
+      expect(deactivateSpy).toHaveBeenCalled()
+      expect(selectBlocks).toHaveBeenCalledWith(['d1'])
     })
 
-    it('上方段落行尾 Delete：删除紧邻分割线，光标留在行尾（验收 3 的对称路径）', async () => {
-      const { lifecycle, blockStore, editorRef } = setup()
-      vi.spyOn(blockStore, 'findNextVisibleBlock').mockReturnValue(dividerBlock as any)
+    it('行首退格前邻图片：不把正文合并进图片块，图片进入块选区', async () => {
+      const { lifecycle, blockStore, selectBlocks } = setupWithNeighbor(imageBlock)
+      const mergeSpy = vi.spyOn(blockStore, 'mergeWithPrevious')
+
+      await lifecycle.handleMerge()
+
+      expect(mergeSpy).not.toHaveBeenCalled()
+      expect(selectBlocks).toHaveBeenCalledWith(['i1'])
+    })
+
+    it('空块行首退格前邻图片：先删空块，再选中图片（不再 activate 无编辑态块）', async () => {
+      const { lifecycle, editorStore, relationshipCleanup, selectBlocks } = setupWithNeighbor(imageBlock)
+      const cleanupSpy = vi.spyOn(relationshipCleanup, 'cleanupAfterDelete').mockResolvedValue({
+        modifiedCrossPageBlocks: [],
+        orphanedTargets: []
+      })
+      const activateSpy = vi.spyOn(editorStore, 'activateBlock').mockImplementation(() => {})
+
+      await lifecycle.handleDelete()
+
+      expect(cleanupSpy).toHaveBeenCalledWith('p1', ['b1'])
+      expect(selectBlocks).toHaveBeenCalledWith(['i1'])
+      expect(activateSpy).not.toHaveBeenCalled()
+    })
+
+    it('上方段落行尾 Delete：后邻分割线进入块选区，不直接删除', async () => {
+      const { lifecycle, blockStore, selectBlocks } = setupWithNeighbor(undefined, dividerBlock)
       const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
-      const focus = vi.fn()
-      editorRef.value = {
-        getText: () => 'hello',
-        markSaved: vi.fn(),
-        cancelDebouncedSave: vi.fn(),
-        focus,
-      } as never
 
       await lifecycle.handleDeleteNext()
 
-      expect(deleteSpy).toHaveBeenCalledWith('d1')
-      expect(focus).toHaveBeenCalledWith('end')
+      expect(deleteSpy).not.toHaveBeenCalled()
+      expect(selectBlocks).toHaveBeenCalledWith(['d1'])
     })
+
+    it('上方段落行尾 Delete：后邻图片进入块选区', async () => {
+      const { lifecycle, selectBlocks } = setupWithNeighbor(undefined, imageBlock)
+
+      await lifecycle.handleDeleteNext()
+
+      expect(selectBlocks).toHaveBeenCalledWith(['i1'])
+    })
+
+    it('后邻不是 image/divider 时 Delete 不动任何块', async () => {
+      const { lifecycle, blockStore, selectBlocks } = setupWithNeighbor(undefined, {
+        ...dividerBlock, id: 'b2', type: 'text'
+      })
+      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
+
+      await lifecycle.handleDeleteNext()
+
+      expect(deleteSpy).not.toHaveBeenCalled()
+      expect(selectBlocks).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('分割线：`---` 转换路径', () => {
+    const dividerBlock = {
+      id: 'd1', pageId: 'p1', parentId: null, pos: 0,
+      content: '', format: {}, type: 'divider', createdAt: 0, updatedAt: 0
+    }
 
     it('`---` + 回车：空段落就地转分割线，并在其后新建空段落承接光标（验收 1）', async () => {
       const { lifecycle, blockStore, editorStore } = setup()
@@ -285,18 +345,6 @@ describe('useBlockEditorLifecycle', () => {
       expect(deactivate).toHaveBeenCalled()
       // 光标不落在线上，而是其后新建的空段落首行
       expect(activate).toHaveBeenCalledWith('caret', 1)
-    })
-
-    it('下方不是分割线时 Delete 不动任何块', async () => {
-      const { lifecycle, blockStore } = setup()
-      vi.spyOn(blockStore, 'findNextVisibleBlock').mockReturnValue({
-        ...dividerBlock, id: 'b2', type: 'text'
-      } as any)
-      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
-
-      await lifecycle.handleDeleteNext()
-
-      expect(deleteSpy).not.toHaveBeenCalled()
     })
   })
 

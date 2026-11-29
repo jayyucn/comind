@@ -32,7 +32,7 @@ import {
   NON_PLAIN_UNIT_LABEL,
   renderedOffsetToEncodedOffset,
 } from '../services/render-text'
-import { blockOffsetFromPoint, mergeSelectionRects, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
+import { blockInkRects, blockOffsetFromPoint, mergeSelectionRects, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
 import { normalizeTextRange, planTextRangeLinkWrap, textRangeIncludesBlockType } from '../services/text-range'
 import { fetchAndApplyChipMeta } from '../services/web-link-actions'
 import { useBlockStore } from '../stores/blocks'
@@ -1133,7 +1133,7 @@ const highlightPaintRects = computed(() => mergeSelectionRects(highlightRects.va
 
 // ── 块选区覆盖层（ADR-0065）：替代 `.block.cb-selected::after` 的逐块遮罩 ──
 // 逐块遮罩是「一块一层半透明」，相邻块相切处同样会因分数设备像素漏缝或叠色；
-// 这里把「无选中祖先的根选中块」量成视口矩形，按连续段合并成单层再画。
+// 这里把每个选中块的**行带**量成视口矩形，按连续段合并成单层再画。
 const blockSelectionRects = ref<SelectionRect[]>([])
 
 function refreshBlockSelection() {
@@ -1143,25 +1143,34 @@ function refreshBlockSelection() {
     return
   }
   const blocks = blockStore.getBlocksByPage(props.pageId)
-  const byId = new Map(blocks.map(b => [b.id, b]))
   const rects: SelectionRect[] = []
   for (const block of blocks) {
     if (!selection.isBlockSelected(block.id)) continue
     // 图片块的选中态由 ImageRender 自身的描边表达，不再铺选区色带（与跨块文本选区一致）
     if (block.type === 'image') continue
-    // 子树由它的矩形整块覆盖（`.block` 盒含子树），逐块画只会叠出一层更深的色
-    let parentId = block.parentId
-    let nested = false
-    while (parentId) {
-      if (selection.isBlockSelected(parentId)) { nested = true; break }
-      parentId = byId.get(parentId)?.parentId ?? null
-    }
-    if (nested) continue
+    // 逐块都画：量的是各自的**文字行带**，父子块的色带纵向不重叠，不会叠出更深的色
+    // （旧实现量 `.block` 盒含子树全高，才需要「只取根选中块」）。
     const el = root.querySelector<HTMLElement>(`.block[data-block-id="${block.id}"]`)
     if (!el) continue
-    const r = el.getBoundingClientRect()
-    if (r.width > 0 && r.height > 0) {
-      rects.push({ left: r.left, top: r.top, width: r.width, height: r.height })
+    const box = el.getBoundingClientRect()
+    // 只量视口内的块：覆盖层是 fixed 定位，屏外的色带本来也看不见；超长页面
+    // Ctrl+A 全选 + 滚动时（滚动会触发重算），省掉整页 Range 测量。
+    if (box.bottom < 0 || box.top > window.innerHeight) continue
+    // 入口格（胶囊 / chevron）悬在 `.block` 盒外（`.block-bullet { margin-left: -64px }`）：
+    // 色带只按墨迹宽度画会让左缘贴住正文，左侧入口格留下一条未着色的空白 ——
+    // 观感就是「选区只罩住了 block-content」。故横向一律撑到「入口格左缘 → 块右缘」。
+    // 挂在本行 `.block-row` 内（子树在 `.block-children`，是 `.block` 的兄弟节点，
+    // 不会被这里命中），`:scope` 保证量的是本块自己的入口格。
+    const entry = el.querySelector<HTMLElement>(':scope > .block-row .block-bullet')
+    const er = entry?.getBoundingClientRect()
+    const left = er && er.width > 0 ? Math.min(box.left, er.left) : box.left
+    const width = box.right - left
+    if (!(width > 0)) continue
+    // 纵向只取行带（ADR-0065 D3 勘误）：与文本选区同一种细色带，不铺整块高度 ——
+    // 整块量法会把子树全高、行间留白一并染上，Ctrl+A×2 时整页被实心色填满。
+    for (const ink of blockInkRects(el)) {
+      if (!(ink.height > 0)) continue
+      rects.push({ left, top: ink.top, width, height: ink.height })
     }
   }
   blockSelectionRects.value = mergeSelectionRects(rects)

@@ -18,6 +18,7 @@ import type { useBlockStore } from '../../../stores/blocks'
 import type { useEditorStore } from '../../../stores/editor'
 import { useTagsStore } from '../../../stores/tags'
 import type { BlockTypeEditorExposed } from '../../../types/block-type'
+import { isNonEditableLeafBlock } from '../../../utils/block-helpers'
 import { calloutToneOf } from '../../../utils/callout'
 import { DATE_REF_AT_REGEX, type DateRefKind, normalizeRecurrence, type RecurrenceRule, serializeDateRef } from '../../../utils/date-ref'
 import { docToText } from '../../../utils/editor-text'
@@ -430,14 +431,24 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     }
   }
 
+  /**
+   * 把相邻的无文本编辑态叶块（image / divider）置为块选区。
+   *
+   * 这两类块没有光标可落，activateBlock 只会「激活了个寂寞」；块选区才是它们
+   * 唯一可见的承接态，用户再按一次删除键即可整块删除（与点击选中同口径）。
+   * 弹窗子树编辑器没有 BlockList 提供的选区通道（selection 为 null），此时只退出编辑态。
+   */
+  function selectNonEditableNeighbor(id: string) {
+    editorStore.deactivateBlock()
+    selection?.selectBlocks([id])
+  }
+
   const handleMerge = withContentSync(async () => {
     const prev = blockStore.findPreviousVisibleBlock(blockId.value)
-    // 行首退格紧邻分割线：只删这条线，两段文字不合并，光标留在原文字位置。
-    // 分割线没有文本可并入，走 mergeWithPrevious 会把正文塞进一个 type='divider' 的块里。
-    if (prev?.type === 'divider') {
-      await blockStore.deleteBlock(prev.id)
-      // 当前块保持编辑态，光标本就在行首；重建后再确认一次落点
-      editorRef.value?.focus(1)
+    // 前邻是无文本编辑态的叶块（image / divider）：没有可并入的文本，
+    // 也不该把正文塞进图片块；改为选中它，再按一次删除键才真正删除。
+    if (isNonEditableLeafBlock(prev)) {
+      selectNonEditableNeighbor(prev.id)
       return
     }
     editorStore.deactivateBlock()
@@ -448,16 +459,15 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
   })
 
   /**
-   * `Delete` 在段落行尾：删除下方紧邻的分割线，不合并文本。
+   * `Delete` 在段落行尾：下方紧邻无文本编辑态叶块（image / divider）时接管，
+   * 把它置为块选区（再按一次删除键才真正删除），不合并文本、不直删。
    * 是否接管由调用方（Block）同步判定并 preventDefault，这里只负责执行。
    */
-  async function handleDeleteNext(): Promise<void> {
+  const handleDeleteNext = withContentSync(async () => {
     const next = blockStore.findNextVisibleBlock(blockId.value)
-    if (next?.type !== 'divider') return
-    await blockStore.deleteBlock(next.id)
-    // 当前块保持编辑态，光标仍在行尾；重建后再确认一次落点
-    editorRef.value?.focus('end')
-  }
+    if (!isNonEditableLeafBlock(next)) return
+    selectNonEditableNeighbor(next.id)
+  })
 
   /**
    * `---` + Enter/Space：空段落就地转分割线，并在其后新建空段落承接光标。
@@ -523,6 +533,11 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     if (editorRef.value) editorRef.value.markSaved()
     editorStore.deactivateBlock()
     await relationshipCleanup.cleanupAfterDelete(pageId, [blockId.value])
+    if (isNonEditableLeafBlock(prevBlock)) {
+      // 空块已随删除消失；前邻无文本编辑态 → 置为块选区承接落点
+      selection?.selectBlocks([prevId])
+      return
+    }
     if (prevId) {
       editorStore.activateBlock(prevId)
     }

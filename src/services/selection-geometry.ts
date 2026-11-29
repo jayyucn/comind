@@ -618,3 +618,55 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
   // **绘制**环节的事，见 mergeSelectionRects。
   return out
 }
+
+/** `first`→`last` 两文本节点之间的行矩形；引擎不支持 `Range.getClientRects`（jsdom）时返回空 */
+function lineRectsBetween(first: Text, last: Text): RawRect[] {
+  const range = document.createRange()
+  range.setStart(first, 0)
+  range.setEnd(last, last.length)
+  try {
+    return Array.from(range.getClientRects())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height }))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 块选区的色带矩形（ADR-0065 D3）：与文本选区**同一种行带口径** —— 只覆盖文字行盒，
+ * 不铺满整块高度。
+ *
+ * 旧实现量 `.block` 外框（含子树全高、行间留白、字段带），Ctrl+A×2 时整页被一大片实心色
+ * 填满，「和拖拽出来的选区完全是两样东西」（用户口径：贴文字行的细色带）。改为逐行量，
+ * 高度就与 `.text-selection-rect` 一致。
+ *
+ * 非文字块的兜底与 `selectionClientRects` 同源，保证两套选区观感不打架：
+ * - 图片块：不铺色带（选中态由 ImageRender 自身描边表达）
+ * - 表格 / 代码块等内嵌可见内容：内容区整块（内容本身占满行宽，逐行切没有意义）
+ * - 分割线：整块盒（与点击选中同观感，量 `.block` 盒含 bullet 槽位）
+ * - 空白块 / 量不出行盒：内容区行盒（一条行带，选中态仍可见）
+ *
+ * 返回的是**墨迹**矩形（左缘 = 行内文字起点）；横向撑到整行（入口格左缘 → 块右缘）
+ * 属绘制口径，由 BlockList 负责。
+ */
+export function blockInkRects(blockEl: HTMLElement): SelectionRect[] {
+  const root = contentRoot(blockEl)
+  if (isImageBlock(root)) return []
+  const box = root.getBoundingClientRect()
+  const boxRect = (r: { left: number; top: number; width: number; height: number }): SelectionRect[] =>
+    r.width > 0 && r.height > 0 ? [{ left: r.left, top: r.top, width: r.width, height: r.height }] : []
+
+  if (isAtomicTextBlock(blockEl) || hasEmbeddedContent(root)) return boxRect(box)
+  if (isDividerBlock(root)) {
+    const blockBox = blockEl.getBoundingClientRect()
+    return boxRect(blockBox.width > 0 && blockBox.height > 0 ? blockBox : box)
+  }
+
+  const first = firstTextNode(root)
+  const last = lastTextNode(root)
+  const lineRects = first && last ? lineRectsBetween(first, last) : []
+  if (lineRects.length === 0) return boxRect(box)
+  // 行带高度取本块最高行矩形（同一字体/行高，逐行等高）；chip 内层盒偏矮由 normalize 补齐
+  return normalizeLineRects(lineRects, Math.max(...lineRects.map((r) => r.height)))
+}

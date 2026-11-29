@@ -43,6 +43,7 @@ import { usePageStore } from '../../stores/pages'
 import type { TreeNode } from '../../types/block'
 import type { BlockSetupContext, BlockTypeEditorExposed, BlockTypeHooks } from '../../types/block-type'
 import { type BlockAlign,blockAlignOf } from '../../utils/block-align'
+import { isNonEditableLeafBlock } from '../../utils/block-helpers'
 import {
   CALLOUT_ENTRY_ICON,
   CALLOUT_TONE_LABELS,
@@ -757,12 +758,13 @@ function handleSelectionChange(payload: { from: number; to: number; contentChang
 }
 
 /**
- * Delete 在段落行尾：下方紧邻分割线时**同步**接管（preventDefault），再执行删除。
- * 判定必须同步——EnterAsBlockExtension 依据 defaultPrevented 决定这次按键是否被消费。
+ * Delete 在段落行尾：下方紧邻无文本编辑态叶块（image / divider）时**同步**接管
+ * （preventDefault），再把它置为块选区。判定必须同步——EnterAsBlockExtension
+ * 依据 defaultPrevented 决定这次按键是否被消费。
  */
 function onDeleteNext(e: Event) {
   const next = blockStore.findNextVisibleBlock(blockId.value)
-  if (next?.type !== 'divider') return
+  if (!isNonEditableLeafBlock(next)) return
   e.preventDefault()
   void handleDeleteNext()
 }

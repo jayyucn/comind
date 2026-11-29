@@ -85,8 +85,9 @@ const EnterAsBlockExtension = Extension.create({
         return false
       },
 
-      // Delete 在行尾：若下方紧邻分割线则删掉它（不合并文本）。
-      // 用 cancelable 事件让块侧决定是否接管——不是分割线时保持原生 no-op。
+      // Delete 在行尾：若下方紧邻无文本编辑态叶块（image / divider），交给块侧
+      // 把它置为块选区（不合并文本、不直删）。用 cancelable 事件让块侧决定是否接管
+      // ——不是这两类块时保持原生 no-op。
       Delete: ({ editor }) => {
         if (hasModalOpen()) return false
         const { $from, empty } = editor.state.selection

@@ -13,6 +13,18 @@ import type { Block } from '../types/block'
 /** Gap 排序的初始间隔 */
 export const GAP_SIZE = 1000
 
+/**
+ * 无文本编辑态的叶块（image / divider）。
+ *
+ * 这类块没有可合并的文本、也不接受光标落点：Backspace/Delete 碰到它们时
+ * 不合并、不直接删除，而是先把它们置为块选区（再按一次删除键才真正删掉）。
+ */
+export function isNonEditableLeafBlock(
+  block: Block | null | undefined,
+): block is Block & { type: 'image' | 'divider' } {
+  return block?.type === 'image' || block?.type === 'divider'
+}
+
 /** ProseMirror 光标位置转换工具 */
 export function pmPosToTextOffset(pmPos: number): number {
   return Math.max(0, pmPos - 1)

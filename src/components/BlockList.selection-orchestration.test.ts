@@ -1050,3 +1050,73 @@ describe('BlockList 编排豁免门（#92）', () => {
     wrapper.unmount()
   })
 })
+
+// ── 块选区覆盖层几何（ADR-0065）──────────────────────────────────────
+//
+// 覆盖层的矩形由 BlockList 量 DOM 得出（jsdom 无布局，这里给被测元素钉死矩形）。
+// 锁两条不变量：
+// 1. 横向必须罩住**整行**：入口格（胶囊 / chevron）是悬在 `.block` 盒外的
+//    （`.block-bullet { margin-left: -64px }`）—— 只量墨迹会让左缘贴住正文，
+//    观感是「选区只罩住了 block-content」。
+// 2. 纵向只取**文字行带**（与文本选区同一种细色带），不铺整块高度。
+describe('块选区覆盖层几何', () => {
+  function rectOf(left: number, top: number, width: number, height: number): DOMRect {
+    return {
+      left, top, width, height,
+      x: left, y: top,
+      right: left + width, bottom: top + height,
+      toJSON: () => ({}),
+    } as DOMRect
+  }
+
+  test('横向罩住入口格、纵向只取文字行带（不铺整块）', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-block-mask'
+
+    const a = await store.createBlock({ pageId, content: 'hello' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    await flushAsync()
+
+    const el = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${a.id}"]`)
+    expect(el).toBeTruthy()
+    const bullet = el!.querySelector<HTMLElement>(':scope > .block-row .block-bullet')
+    expect(bullet).toBeTruthy()
+
+    // 行带模型：块盒 594..1266（宽 672，高 30），入口格悬在左侧 530..594（宽 64）；
+    // 文字行盒 103..127（高 24）—— 块盒比行盒高出的 6px 留白不该上色
+    Object.defineProperty(el!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rectOf(594, 100, 672, 30),
+    })
+    Object.defineProperty(bullet!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rectOf(530, 100, 64, 30),
+    })
+    // jsdom 未实现 Range.getClientRects：注入「文字行盒」，块内行矩形即高 24 那一条
+    const realGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [rectOf(600, 103, 300, 24)],
+    })
+
+    try {
+      // 末尾空块（产品不变量）没有钉矩形 → jsdom 返回全 0，会被 width>0 门过滤掉
+      selection.selectAll(pageId)
+      await flushAsync()
+
+      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      expect(masks.length).toBe(1)
+      expect(masks[0].style.left).toBe('530px')
+      expect(masks[0].style.width).toBe('736px')
+      // 高度 = 文字行盒 24（不是块盒 30）：整块量法会把行间留白一并染上
+      expect(masks[0].style.top).toBe('103px')
+      expect(masks[0].style.height).toBe('24px')
+    } finally {
+      if (realGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', realGetClientRects)
+      else delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+    }
+
+    wrapper.unmount()
+  })
+})

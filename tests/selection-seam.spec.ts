@@ -78,7 +78,12 @@ function spikeRows(png: { width: number; height: number; data: Buffer }) {
   return { spikes, rowColor }
 }
 
-async function scanRects(page: Page, selector: string) {
+/**
+ * minHeight：跳过太矮的矩形。默认 30 —— 文本行带只有一行文字宽时，字形本身就能在窄矩形
+ * 里造出「孤行」（不是绘制缺陷，是文字），窄条扫描只会假红。块选区色带虽然也是行带，
+ * 但横向撑满整行（≈700px），字形被平均掉，可以放心用 16 的门槛真扫。
+ */
+async function scanRects(page: Page, selector: string, minHeight = 30) {
   const rects = await page.$$eval(selector, els =>
     els.map(el => {
       const r = el.getBoundingClientRect()
@@ -87,7 +92,7 @@ async function scanRects(page: Page, selector: string) {
   )
   expect(rects.length, `${selector} 应当渲染出矩形`).toBeGreaterThan(0)
   for (const r of rects) {
-    if (r.width < 40 || r.height < 30) continue
+    if (r.width < 40 || r.height < minHeight) continue
     // 只取矩形内部一窄条，避开左右端点与圆角
     const clip = {
       x: Math.round(r.left + 4),
@@ -135,7 +140,8 @@ test('块全选：单层矩形 + 段内无 1px 缝 / 叠线', async ({ page }, t
     }
   }
 
-  await scanRects(page, '.block-selection-rect')
+  // 块选区色带是行带高（≈24px）：门槛降到 16 才真的扫得到（默认 30 会整条跳过）
+  await scanRects(page, '.block-selection-rect', 16)
 })
 
 test('文本拖选（跨多行块）：行带压成单层后无 1px 缝 / 叠线', async ({ page }, testInfo) => {

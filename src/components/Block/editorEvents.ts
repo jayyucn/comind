@@ -408,7 +408,8 @@ export function createEditorEvents(ctx: EditorEventCtx): Record<string, (e: Even
 
   /**
    * Delete 在行尾的「下方可删」询问。事件是 cancelable 的：块侧**同步**判定
-   * 下方是否紧邻分割线并 preventDefault，扩展据此决定是否接管这次按键。
+   * 下方是否紧邻无文本编辑态叶块（image / divider）并 preventDefault，
+   * 扩展据此决定是否接管这次按键。
    */
   function handleDeleteNextBlock(event: Event) {
     ctx.emit('deleteNext', event)

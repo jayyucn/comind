@@ -18,7 +18,7 @@
  * 内容为空时渲染成 `<span></span>`（无文本节点，与真机一致）。
  */
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { atomicUnitSpans, blockOffsetFromPoint, caretBlockOffsetFromDomSelection, collapsedRangeAtBlockOffset, mergeSelectionRects, selectionClientRects, type SelectionRect } from './selection-geometry'
+import { atomicUnitSpans, blockInkRects, blockOffsetFromPoint, caretBlockOffsetFromDomSelection, collapsedRangeAtBlockOffset, mergeSelectionRects, selectionClientRects, type SelectionRect } from './selection-geometry'
 import type { BlockOffset } from './text-range'
 
 /** 构造一页（数组下标 = 文档序），空串模拟空行 */
@@ -582,5 +582,34 @@ describe('mergeSelectionRects - 压成单层（DPR≠1 的缝 / 叠）', () => {
   test('乱序输入按 top 排序后合并', () => {
     expect(mergeSelectionRects([r(10, 30, 100, 30), r(10, 0, 100, 30)]))
       .toEqual([r(10, 0, 100, 60)])
+  })
+})
+
+describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', () => {
+  /** 按原始 HTML 造一个块（替身矩形：行盒 → data-i/top，内容区行盒 → 500x24） */
+  function blockEl(inner: string, i = 0): HTMLElement {
+    document.body.innerHTML = `<div class="block-root-list"><div data-block-id="b${i}" data-i="${i}"><div class="block-content">${inner}</div></div></div>`
+    return document.querySelector<HTMLElement>(`[data-block-id="b${i}"]`)!
+  }
+
+  test('文字块：逐行取行盒（高度 = 行盒，不是内容区整块）', () => {
+    const el = blockEl('<div class="block-text"><span>abc</span></div>')
+    expect(blockInkRects(el)).toEqual([{ left: 3, top: 0, width: 10, height: 10 }])
+  })
+
+  test('空白块：退回内容区行盒（仍有一条行带，选中态可见）', () => {
+    const el = blockEl('<div class="block-text"><span></span></div>')
+    el.querySelector('.block-text span')!.appendChild(document.createTextNode(''))
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 24 }])
+  })
+
+  test('代码块（内嵌可见内容）：内容区整块，不逐行切', () => {
+    const el = blockEl('<div class="cm-editor"><div>const a = 1</div></div>')
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 24 }])
+  })
+
+  test('图片块：不铺色带（选中态由 ImageRender 描边表达）', () => {
+    const el = blockEl('<div class="image-block"><img src="a.png"></div>')
+    expect(blockInkRects(el)).toEqual([])
   })
 })
