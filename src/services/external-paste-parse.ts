@@ -18,6 +18,7 @@
  * TSV 三种来源都转成 `table` 块载荷（见 table-paste-parse）。
  */
 import type { BlockClipboardOp, BlockClipPayload } from '../types/block'
+import { isDividerShortcut } from '../utils/divider'
 import { COMIND_BLOCK_MIME, deserializeClipboardPayload } from './block-clipboard'
 import { parseGfmTable, parseHtmlTableData, parseTsvTable, tablePayload } from './table-paste-parse'
 
@@ -26,6 +27,24 @@ export { COMIND_BLOCK_MIME }
 
 function bullet(content: string, children: BlockClipPayload[] = []): BlockClipPayload {
   return { content, type: 'text', format: null, properties: null, children }
+}
+
+/** 分割线块载荷：content 恒为空、无子块、不携带任何样式字段 */
+function divider(): BlockClipPayload {
+  return { content: '', type: 'divider', format: null, properties: null, children: [] }
+}
+
+/**
+ * 连续分割线合并为一条（需求 6.5：同一位置不允许连续出现两块）。
+ * 插入侧还会与既有相邻块去重，这里先收口剪贴板内部的多条。
+ */
+function collapseDividers(forest: BlockClipPayload[]): BlockClipPayload[] {
+  const out: BlockClipPayload[] = []
+  for (const node of forest) {
+    if (node.type === 'divider' && out[out.length - 1]?.type === 'divider') continue
+    out.push(node)
+  }
+  return out
 }
 
 // ── 纯文本路径（D6） ──────────────────────────────────────────────
@@ -49,7 +68,9 @@ function parsePlainText(text: string): BlockClipPayload[] {
       continue
     }
     const line = lines[index]!.trim()
-    if (line) out.push(bullet(line))
+    // 单独一行的三个短横线 → 分割线（本仓标题只认 `#` 前缀，不存在 setext 歧义）
+    if (isDividerShortcut(line)) out.push(divider())
+    else if (line) out.push(bullet(line))
     index++
   }
   return out
@@ -103,6 +124,8 @@ function mapElement(el: Element): BlockClipPayload[] {
   if (SKIP_TAGS.has(tag)) return []
   if (tag === 'IMG') return []  // v1 忽略外部图片（D4）
   if (tag === 'BR') return []
+  // <hr> → 分割线块：原线型/颜色/宽度一律丢弃（只保留「这里有一条水平分隔」的语义）
+  if (tag === 'HR') return [divider()]
 
   // 表格（ADR-0061 D2）：有效列数 ≥2 → table 块载荷；
   // 否则视为布局容器（网页排版表格普遍单列），沿用旧展平
@@ -158,7 +181,7 @@ function inlineBullets(el: Element): BlockClipPayload[] {
     .split('\n')
     .map(line => line.trim())
     .filter(line => line.length > 0)
-    .map(line => bullet(line))
+    .map(line => (isDividerShortcut(line) ? divider() : bullet(line)))
 }
 
 /** <ul>/<ol> → bullet 森林；li 的嵌套列表进入 children */
@@ -233,7 +256,7 @@ export function parseExternalPaste(input: {
   html?: string | null
   plain?: string | null
 }): BlockClipPayload[] {
-  if (input.html && input.html.trim()) return parseHtmlBlocks(input.html)
-  if (input.plain) return parsePlainText(input.plain)
+  if (input.html && input.html.trim()) return collapseDividers(parseHtmlBlocks(input.html))
+  if (input.plain) return collapseDividers(parsePlainText(input.plain))
   return []
 }

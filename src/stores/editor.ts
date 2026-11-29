@@ -20,6 +20,23 @@ export const useEditorStore = defineStore('editor', () => {
    * 见 issue：两 pane 同页点击激活错位。无 pane 上下文（测试 / 弹窗）时为 null。
    */
   const activeBlockPaneId = ref<string | null>(null)
+  /**
+   * 程序化块选中交接位：插入分割线等「插入后直接进入选中态」的入口在 BlockList 之外
+   * （斜杠菜单挂 App 级），拿不到 crossBlockSelection 实例，只能经 store 把意图交给列表。
+   * 每次请求都是新对象 —— 同一块连续插入两次也要能再次触发 watch。用完即清。
+   */
+  const pendingBlockSelect = ref<{ blockId: string } | null>(null)
+
+  /** 请求把某块置为块选区（列表消费后清空） */
+  function requestBlockSelection(blockId: string) {
+    pendingBlockSelect.value = { blockId }
+  }
+
+  /** 消费/清空块选中请求 */
+  function clearBlockSelectionRequest() {
+    pendingBlockSelect.value = null
+  }
+
   /** 激活后要恢复的目标光标位置（ProseMirror position），用完即清 */
   const pendingCursorPos = ref<number | null>(null)
   /** 激活后用 posAtCoords 定位的鼠标坐标，用完即清 */
@@ -444,6 +461,9 @@ export const useEditorStore = defineStore('editor', () => {
   return {
     activeBlockId,
     activeBlockPaneId,
+    pendingBlockSelect,
+    requestBlockSelection,
+    clearBlockSelectionRequest,
     pendingCursorPos,
     pendingClickCoords,
     pendingArrowFocus,

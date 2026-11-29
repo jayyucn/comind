@@ -51,6 +51,8 @@
   --border-color: #{$color-stone-200};
   --border-light: #{$color-stone-300};
   --border-strong: #{$color-stone-400};
+  // 分割线（水平分隔语义，独立于普通边框层级：飞书对照值 ≈ #DEE0E3）
+  --divider: #DEE0E3;
 
   // 强调色
   --accent: #{$color-indigo-500};
@@ -281,6 +283,8 @@
   --border-color: #2E2E32;
   --border-light: #3A3A3F;
   --border-strong: #4A4A50;
+  // 分割线（飞书对照值 ≈ #3A3D42）
+  --divider: #3A3D42;
 
   --accent: #818CF8;
   --accent-hover: #6366F1;

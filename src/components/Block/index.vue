@@ -499,6 +499,8 @@ const {
   handleLanguageChange,
   handleSplit,
   handleMerge,
+  handleDeleteNext,
+  handleToDivider,
   handleDelete,
   handleIndent,
   handleOutdent,
@@ -753,6 +755,17 @@ function handleSelectionChange(payload: { from: number; to: number; contentChang
     { blockId: blockId.value, from: payload.from, to: payload.to },
     { contentChanged: payload.contentChanged },
   )
+}
+
+/**
+ * Delete 在段落行尾：下方紧邻分割线时**同步**接管（preventDefault），再执行删除。
+ * 判定必须同步——EnterAsBlockExtension 依据 defaultPrevented 决定这次按键是否被消费。
+ */
+function onDeleteNext(e: Event) {
+  const next = blockStore.findNextVisibleBlock(blockId.value)
+  if (next?.type !== 'divider') return
+  e.preventDefault()
+  void handleDeleteNext()
 }
 
 watch(
@@ -1127,6 +1140,8 @@ watch(isActive, (active) => {
               @save="handleSave"
               @split="handleSplit"
               @merge="handleMerge"
+              @to-divider="handleToDivider"
+              @delete-next="onDeleteNext"
               @delete="handleDelete"
               @indent="handleIndent"
               @outdent="handleOutdent"

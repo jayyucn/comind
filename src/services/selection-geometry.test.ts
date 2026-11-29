@@ -85,8 +85,10 @@ beforeEach(() => {
       const block = this.classList.contains('block-content') ? this.closest('[data-block-id]') : null
       const i = block ? Number(block.getAttribute('data-i')) : -1
       if (i < 0) return ZERO_RECT
+      // `data-h` 模拟高块（图片块），用于验证行带高度不会被整块色带撑爆
+      const h = Number(block?.getAttribute('data-h') ?? 24)
       return {
-        x: 100, y: i, left: 100, top: i, width: 500, height: 24, right: 600, bottom: i + 24,
+        x: 100, y: i, left: 100, top: i, width: 500, height: h, right: 600, bottom: i + h,
         toJSON: () => ({}),
       }
     },
@@ -165,12 +167,34 @@ describe('selectionClientRects - 无文本节点的块（空行 / 图片块）�
     expect(rects[0]).toEqual({ left: 104, top: 0, width: 8, height: 24 })
   })
 
-  test('图片块等有内嵌内容的块：保留整行色带，不收窄', () => {
+  test('图片块：不铺选区色带（选中态由 ImageRender 自身描边表达）', () => {
     document.body.innerHTML =
       '<div class="block-root-list"><div data-block-id="b0" data-i="0"><div class="block-content">' +
       '<div class="image-block"><img src="x.png" alt=""></div></div></div></div>'
+    expect(selectionClientRects(at(0, 0), at(0, 0))).toEqual([])
+  })
+
+  test('代码块等其他内嵌内容块：仍保留整行色带', () => {
+    document.body.innerHTML =
+      '<div class="block-root-list"><div data-block-id="b0" data-i="0"><div class="block-content">' +
+      '<div class="cm-editor"></div></div></div></div>'
     expect(selectionClientRects(at(0, 0), at(0, 0))).toEqual([
       { left: 100, top: 0, width: 500, height: 24 },
+    ])
+  })
+
+  test('分割线：铺整块色带（与点击选中的块选区同观感），且不被相邻图片块的高度撑爆', () => {
+    document.body.innerHTML =
+      '<div class="block-root-list">' +
+      '<div data-block-id="b0" data-i="0"><div class="block-content"><div class="block-text"><span>abc</span></div></div></div>' +
+      '<div data-block-id="b1" data-i="1"><div class="block-content"><div class="divider-render"><span class="divider-line"></span></div></div></div>' +
+      '<div data-block-id="b2" data-i="2" data-h="360"><div class="block-content"><div class="image-block"><img src="x.png" alt=""></div></div></div>' +
+      '</div>'
+    const rects = selectionClientRects(at(0, 1), at(2, 0))
+    // 文本块行带 10px 高（与相邻文本行一致），分割线是终态整块矩形（500x24，不被 360 撑高）
+    expect(rects).toEqual([
+      { left: 2, top: 0, width: 10, height: 10 },
+      { left: 100, top: 1, width: 500, height: 24 },
     ])
   })
 

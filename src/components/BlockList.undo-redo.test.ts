@@ -1202,6 +1202,31 @@ describe('G. 落点：闪烁 + 光标', () => {
     wrapper.unmount()
   })
 
+  test('undo 恢复被删的分割线：落点改为块选中（无光标叶块）', async () => {
+    const pageId = 'page-undo-landing-divider'
+    const store = useBlockStore()
+    await seed(pageId, ['上部'])
+    const divider = await store.createBlock({ pageId, parentId: null, content: '', type: 'divider' })
+    await seed(pageId, ['下部'])
+
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    await settleStep()
+
+    await store.deleteBlock(divider.id)
+    await settleStep()
+    expect(store.getBlock(divider.id)).toBeUndefined()
+
+    undoKey(document.body)
+    await flushAsync()
+
+    // 分割线没有光标：恢复后以块选中态承接落点（需求 6.3 / 验收 10）
+    expect(store.getBlock(divider.id)?.type).toBe('divider')
+    expect(selection.isBlockSelected(divider.id)).toBe(true)
+    expect(useEditorStore().activeBlockId).toBeNull()
+    wrapper.unmount()
+  })
+
   test('一次突发改两块（同一步）：闪烁覆盖全部受影响块（内容区 + 属性区都量到），光标落文档序最后一块', async () => {
     const pageId = 'page-undo-landing-multi'
     const [a, b] = await seed(pageId, ['A0', 'B0'])

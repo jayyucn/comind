@@ -29,6 +29,7 @@ import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import BlockList from './BlockList.vue'
+import InlineFormatToolbar from './InlineFormatToolbar.vue'
 import { useBlockStore } from '../stores/blocks'
 import { useEditorStore } from '../stores/editor'
 import { getCoreClient } from '../wasm/client'
@@ -325,6 +326,72 @@ describe('BlockList 手势编排（#92）', () => {
     wrapper.unmount()
   })
 
+  test('文本拖拽期间抑制所有浮层：格式条不弹、左侧浮动按钮隐藏', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-gesture-suppress-chrome'
+
+    const a = await store.createBlock({ pageId, content: 'hello' })
+    const b = await store.createBlock({ pageId, content: 'world' })
+
+    const wrapper = await mountBlockList(pageId)
+    const root = wrapper.find('.block-root-list')
+    const toolbar = wrapper.findComponent(InlineFormatToolbar)
+    expect(root.classes()).not.toContain('is-selection-dragging')
+
+    // 按下即进入拖拽语境（尚无选区，但用户已经在拖了）
+    const p = pointAt(a.id, 0)
+    dispatchMouse('mousedown', blockEl(a.id).querySelector('.block-content')!, p.x, p.y)
+    await nextTick()
+    expect(root.classes()).toContain('is-selection-dragging')
+    expect(toolbar.props('range')).toBeNull()
+
+    // 拖拽中：即使选区已建立，格式条也继续抑制
+    const q = pointAt(b.id, 2)
+    dispatchMouse('mousemove', document, q.x, q.y)
+    await nextTick()
+    expect(root.classes()).toContain('is-selection-dragging')
+    expect(toolbar.props('range')).toBeNull()
+    expect(document.querySelector('.inline-format-toolbar')).toBeNull()
+
+    // 落定后解除抑制：范围重新交给工具条（是否可见由矩形决定）
+    dispatchMouse('mouseup', document, q.x, q.y)
+    await nextTick()
+    expect(root.classes()).not.toContain('is-selection-dragging')
+    expect(toolbar.props('range')).not.toBeNull()
+
+    wrapper.unmount()
+  })
+
+  test('落点在图片块：不弹行内格式工具条，图片以自身描边表示选中（无选区色带）', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-gesture-image-head'
+
+    const a = await store.createBlock({ pageId, content: 'hello' })
+    const img = await store.createBlock({ pageId, content: '![alt](x.png)', type: 'image' })
+
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const toolbar = wrapper.findComponent(InlineFormatToolbar)
+
+    // 从文字块拖到图片块（图片无文本节点 → 端点按块起始算）
+    const p = pointAt(a.id, 0)
+    dispatchMouse('mousedown', blockEl(a.id).querySelector('.block-content')!, p.x, p.y)
+    const q = pointAt(img.id)
+    dispatchMouse('mousemove', document, q.x, q.y)
+    await nextTick()
+    expect(selection.textRange.value?.head).toEqual({ blockId: img.id, offset: 0 })
+
+    dispatchMouse('mouseup', document, q.x, q.y)
+    await nextTick()
+
+    // 落点是非文本块：工具条不得锚在起点文字块上方
+    expect(toolbar.props('range')).toBeNull()
+    // 图片的选中态来自 ImageRender 自身描边（不铺整块选区色带）
+    expect(wrapper.find('.image-frame').classes()).toContain('range-selected')
+
+    wrapper.unmount()
+  })
+
   test('属性区起点：建立块选区追踪（不做文本拖拽），拖到另一块后固化', async () => {
     const store = useBlockStore()
     const pageId = 'page-gesture-blockdrag'
@@ -334,8 +401,12 @@ describe('BlockList 手势编排（#92）', () => {
 
     const wrapper = await mountBlockList(pageId)
     const selection = getSelection(wrapper)
+    const root = wrapper.find('.block-root-list')
 
     dispatchMouse('mousedown', blockEl(a.id).querySelector('.block-properties')!, 0, 0)
+    await nextTick()
+    // 块选区拖拽同样进入「隐藏所有浮层」状态
+    expect(root.classes()).toContain('is-selection-dragging')
 
     // 起点区分：属性区起点 → 块选区追踪，无文本拖拽锚点
     expect(selection.dragStartBlockId.value).toBe(a.id)
@@ -349,7 +420,9 @@ describe('BlockList 手势编排（#92）', () => {
 
     // 固化：拖拽中的 selectedIds 让位给 committed anchorIds
     dispatchMouse('mouseup', blockEl(b.id).querySelector('.block-properties')!, q.x, q.y)
+    await nextTick()
     expect(selection.isDragging.value).toBe(false)
+    expect(root.classes()).not.toContain('is-selection-dragging')
     // 拖拽只覆盖 a→b 这一段，末尾空块不在段内
     expect(Array.from(selection.anchorIds).sort()).toEqual([a.id, b.id].sort())
     expect(Array.from(selection.selectedIds)).toEqual([])

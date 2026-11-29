@@ -175,6 +175,9 @@ A set of Block ids selected as whole units, toggled via Ctrl/Cmd+Click anywhere 
 ### Text Range (文本选区)
 A contiguous text range spanning multiple Blocks, bounded by two char positions — each a `{ blockId, offset }` into that block's raw content — with everything between them in document order selected, like a word processor. Created by dragging across block content, or by Shift+Click (extends an existing range's head to the clicked position; with no existing range, starts one from the caret). Powers text copy and keyboard deletion (Backspace/Delete trim the two endpoints by character and merge them into one block, removing middle blocks entirely; endpoints of non-text types are left intact) and cut. Distinct from **Block Selection**; the two are mutually exclusive. See ADR-0035 (D5/D8/D10). _Avoid_: 文字选择, selection range, 文本选择.
 
+### Floating Menu (悬浮菜单)
+Transient action chrome floating above the document: the inline format toolbar, block entry menu, slash command menu, alignment/color/link submenus, web-link toolbar, and the reader's selection/highlight toolbars. It is **not document content** — it never participates in Text Range selection, Block Selection, copy, or caret navigation, including when a drag-selection passes over it. It is also suppressed for the duration of a selection gesture (text or block): no Floating Menu appears until the gesture ends. Distinct from true modals/drawers (BlockModal, SettingsModal, PageDrawer), which are not transient action chrome. _Avoid_: 弹窗, modal, 浮动面板, 菜单内容可选中.
+
 ### Project (项目)
 A Block's built-in string property (`key: 'project'`). Its value is free text — a project name, not a reference to an entity or Page. Editing surfaces offer previously used values (derived from the full block snapshot, usage-ranked) as input convenience; typing a new name and re-selecting an old name have identical semantics. _Avoid_: project entity, project relation, 项目引用.
 

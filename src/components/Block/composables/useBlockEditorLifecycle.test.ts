@@ -218,6 +218,88 @@ describe('useBlockEditorLifecycle', () => {
     })
   })
 
+  describe('分割线：无光标叶块的键盘路径', () => {
+    const dividerBlock = {
+      id: 'd1', pageId: 'p1', parentId: null, pos: 0,
+      content: '', format: {}, type: 'divider', createdAt: 0, updatedAt: 0
+    }
+
+    it('下方段落行首退格：只删分割线，不合并文本，光标留在原文字位置（验收 3）', async () => {
+      const { lifecycle, blockStore, editorRef } = setup()
+      vi.spyOn(blockStore, 'findPreviousVisibleBlock').mockReturnValue(dividerBlock as any)
+      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
+      const mergeSpy = vi.spyOn(blockStore, 'mergeWithPrevious')
+      const focus = vi.fn()
+      editorRef.value = {
+        getText: () => 'hello',
+        markSaved: vi.fn(),
+        cancelDebouncedSave: vi.fn(),
+        focus,
+      } as never
+
+      await lifecycle.handleMerge()
+
+      expect(deleteSpy).toHaveBeenCalledWith('d1')
+      expect(mergeSpy).not.toHaveBeenCalled()
+      expect(focus).toHaveBeenCalledWith(1)
+    })
+
+    it('上方段落行尾 Delete：删除紧邻分割线，光标留在行尾（验收 3 的对称路径）', async () => {
+      const { lifecycle, blockStore, editorRef } = setup()
+      vi.spyOn(blockStore, 'findNextVisibleBlock').mockReturnValue(dividerBlock as any)
+      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
+      const focus = vi.fn()
+      editorRef.value = {
+        getText: () => 'hello',
+        markSaved: vi.fn(),
+        cancelDebouncedSave: vi.fn(),
+        focus,
+      } as never
+
+      await lifecycle.handleDeleteNext()
+
+      expect(deleteSpy).toHaveBeenCalledWith('d1')
+      expect(focus).toHaveBeenCalledWith('end')
+    })
+
+    it('`---` + 回车：空段落就地转分割线，并在其后新建空段落承接光标（验收 1）', async () => {
+      const { lifecycle, blockStore, editorStore } = setup()
+      vi.spyOn(blockStore, 'isFirstDocumentBlock').mockReturnValue(false)
+      vi.spyOn(blockStore, 'findPreviousVisibleBlock').mockReturnValue({
+        ...dividerBlock, id: 'prev', type: 'text', content: '上一段'
+      } as any)
+      const updateContent = vi.spyOn(blockStore, 'updateBlockContent').mockResolvedValue(undefined)
+      const updateType = vi.spyOn(blockStore, 'updateBlockType').mockResolvedValue(undefined)
+      const insert = vi.spyOn(blockStore, 'insertAtPosition').mockResolvedValue({
+        id: 'caret', pageId: 'p1', parentId: null, pos: 2000,
+        content: '', format: {}, type: 'text', createdAt: 0, updatedAt: 0,
+      } as any)
+      const deactivate = vi.spyOn(editorStore, 'deactivateBlock').mockImplementation(() => {})
+      const activate = vi.spyOn(editorStore, 'activateBlock').mockImplementation(() => {})
+
+      await lifecycle.handleToDivider()
+
+      expect(updateContent).toHaveBeenCalledWith('b1', '')
+      expect(updateType).toHaveBeenCalledWith('b1', 'divider')
+      expect(insert).toHaveBeenCalledWith('p1', null, '', expect.objectContaining({ id: 'b1' }), [], false)
+      expect(deactivate).toHaveBeenCalled()
+      // 光标不落在线上，而是其后新建的空段落首行
+      expect(activate).toHaveBeenCalledWith('caret', 1)
+    })
+
+    it('下方不是分割线时 Delete 不动任何块', async () => {
+      const { lifecycle, blockStore } = setup()
+      vi.spyOn(blockStore, 'findNextVisibleBlock').mockReturnValue({
+        ...dividerBlock, id: 'b2', type: 'text'
+      } as any)
+      const deleteSpy = vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
+
+      await lifecycle.handleDeleteNext()
+
+      expect(deleteSpy).not.toHaveBeenCalled()
+    })
+  })
+
   describe('handleSplit', () => {
     it('flushes pending save before splitting so store has encoded content', async () => {
       const { lifecycle, blockStore, editorStore } = setup()
@@ -673,7 +755,8 @@ describe('useBlockEditorLifecycle', () => {
         renderSegments: [{ type: 'text', start: 0, end: 9 }],
       }
       blockStore.blocks.push(neighbour as never)
-      const spy = vi.spyOn(blockStore, dir === 'prev' ? 'findPreviousVisibleBlock' : 'findNextVisibleBlock')
+      // 跨块方向键现在走「跳过分割线」的可聚焦块导航（divider 没有光标）
+      const spy = vi.spyOn(blockStore, dir === 'prev' ? 'findPreviousFocusableBlock' : 'findNextFocusableBlock')
       spy.mockReturnValue(neighbour as never)
       return neighbour
     }

@@ -383,6 +383,10 @@ export function createEditorEvents(ctx: EditorEventCtx): Record<string, (e: Even
       case 'moveRight':
         ctx.emit('moveRight', customEvent.detail.x)
         break
+      case 'toDivider':
+        // 空段落输入 `---` 后的回车/空格：块侧负责转类型并续建空段落
+        ctx.emit('toDivider')
+        break
       case 'exitEdit':
         ctx.emit('exitEdit')
         break
@@ -402,7 +406,16 @@ export function createEditorEvents(ctx: EditorEventCtx): Record<string, (e: Even
     }
   }
 
+  /**
+   * Delete 在行尾的「下方可删」询问。事件是 cancelable 的：块侧**同步**判定
+   * 下方是否紧邻分割线并 preventDefault，扩展据此决定是否接管这次按键。
+   */
+  function handleDeleteNextBlock(event: Event) {
+    ctx.emit('deleteNext', event)
+  }
+
   return {
+    'delete-next-block': handleDeleteNextBlock,
     'wiki-link-trigger': handleWikiLinkTrigger,
     'wiki-link-update': handleWikiLinkUpdate,
     'wiki-link-close': handleWikiLinkClose,

@@ -300,10 +300,15 @@ describe('useBlockMenuActions — 块入口菜单的通用动作', () => {
       expect(useBlockMenuActions(() => 't').canConvertToDivider.value).toBe(true)
     })
 
-    it('空文本块就地转 divider 并失活', async () => {
+    it('空文本块就地转 divider 并失活（非文档首块）', async () => {
       const blockStore = useBlockStore()
       const editorStore = useEditorStore()
-      blockStore.blocks = [mkBlock({ id: 'b1', type: 'text', content: '' })]
+      // 页面根块 root 的第一个子块 a 才是文档首块；b1 是第二个，可就地转
+      blockStore.blocks = [
+        mkBlock({ id: 'root', type: 'text', content: '', parentId: null, pos: 0 }),
+        mkBlock({ id: 'a', type: 'text', content: '首段', parentId: 'root', pos: 1000 }),
+        mkBlock({ id: 'b1', type: 'text', content: '', parentId: 'root', pos: 2000 }),
+      ]
       vi.spyOn(blockStore, 'getChildren').mockReturnValue([])
       vi.spyOn(blockStore, 'updateBlockType').mockResolvedValue(undefined)
       vi.spyOn(blockStore, 'updateBlockContent').mockResolvedValue(undefined)

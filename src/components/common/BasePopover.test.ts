@@ -13,6 +13,21 @@ function panelEl(): HTMLElement | null {
   return document.body.querySelector('[data-testid="base-popover"]') as HTMLElement | null
 }
 
+describe('BasePopover — 悬浮菜单不参与正文选区', () => {
+  it('面板根节点标记为选区忽略区（拖拽选字经过时不被一并选中）', async () => {
+    const w = mount(BasePopover, {
+      props: { visible: true, position: { x: 10, y: 10 } },
+      slots: { default: '<span>菜单</span>' },
+      attachTo: document.body,
+    })
+    await w.vm.$nextTick()
+    expect(panelEl()?.hasAttribute('data-text-selection-ignore')).toBe(true)
+    w.unmount()
+    // Transition 离场在 jsdom 里不会立刻摘节点，手动清掉，避免影响后续用例的 panelEl()
+    document.body.querySelectorAll('[data-testid="base-popover"]').forEach((n) => n.remove())
+  })
+})
+
 describe('BasePopover 视口收边（ADR-0009）', () => {
   afterEach(() => {
     document.body.querySelectorAll('[data-testid="base-popover-overlay"]').forEach((n) => n.remove())

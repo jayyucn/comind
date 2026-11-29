@@ -130,6 +130,7 @@ onBeforeUnmount(detach)
         class="floating-submenu"
         :style="style"
         :data-table-menu="menuId || undefined"
+        data-text-selection-ignore
         @mousedown.prevent
       >
         <slot />
@@ -153,6 +154,16 @@ onBeforeUnmount(detach)
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-floating);
+  /* 二级浮层同样不参与正文选区（对齐/取色/链接面板） */
+  user-select: none;
+  -webkit-user-select: none;
+
+  :deep(input),
+  :deep(textarea),
+  :deep([contenteditable]:not([contenteditable='false'])) {
+    user-select: text;
+    -webkit-user-select: text;
+  }
 }
 
 /* 轻弹层编排（ADR-0053）：base 入 / fast 出 */

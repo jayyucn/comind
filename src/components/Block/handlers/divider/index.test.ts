@@ -16,11 +16,9 @@ describe('divider handler', () => {
     expect(handler.editorComponent).toBe(handler.renderComponent)
   })
 
-  it('点击被拦截：不激活编辑器、不进块选区', () => {
+  it('不再用钩子吞掉点击：选中与落点由 DividerRender 自己处理', () => {
     const { getHandler } = useBlockRegistry()
-    const hooks = getHandler('divider')!.setupBlock!({} as never)!
-    expect(hooks.onContentMousedown!({} as MouseEvent)).toBe(true)
-    expect(hooks.onContentClick!({} as MouseEvent)).toBe(true)
-    expect(hooks.onContentMouseup!({} as MouseEvent)).toBe(true)
+    const handler = getHandler('divider')!
+    expect(handler.setupBlock).toBeUndefined()
   })
 })

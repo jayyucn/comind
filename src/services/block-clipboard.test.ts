@@ -3,6 +3,7 @@ import {
   COMIND_BLOCK_MIME,
   deserializeClipboardBlocks,
   deserializeClipboardPayload,
+  payloadToHtml,
   payloadToPlainText,
   serializeBlocks,
   writeClipboardPayload,
@@ -136,6 +137,16 @@ describe('payloadToPlainText — text/plain 缩进兜底', () => {
       resolvers()
     )
     expect(payloadToPlainText(payload)).toBe('A\tB\n1\t2')
+  })
+
+  test('分割线块 → 三个短横线（不复制成空行）', () => {
+    const payload = serializeBlocks([mk('a', '上'), mk('d', '', { type: 'divider' }), mk('b', '下')], resolvers())
+    expect(payloadToPlainText(payload)).toBe('上\n---\n下')
+  })
+
+  test('payloadToHtml：分割线序列化为 hr[role=separator]，其余按段落输出', () => {
+    const payload = serializeBlocks([mk('a', '上 <b>'), mk('d', '', { type: 'divider' })], resolvers())
+    expect(payloadToHtml(payload)).toBe('<p>上 &lt;b&gt;</p>\n<hr role="separator">')
   })
 
   test('表格块内部剪贴板保留 type 与 format（可整表粘贴）', () => {

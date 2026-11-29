@@ -22,6 +22,7 @@ const emit = defineEmits<{
     <div
       v-if="visible"
       class="selection-toolbar"
+      data-text-selection-ignore
       :style="{ left: `${x}px`, top: `${y}px` }"
       role="toolbar"
       aria-label="选区操作"
@@ -66,6 +67,9 @@ const emit = defineEmits<{
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-floating);
+  // 浮层不参与正文选区（拖拽选字经过时不能把按钮一起选进去）
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .toolbar-btn {

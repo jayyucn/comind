@@ -221,6 +221,7 @@ describe('createEditorEvents — 声明式事件表', () => {
     const ctx = makeCtx()
     const events = createEditorEvents(ctx)
     expect(Object.keys(events)).toEqual([
+      'delete-next-block',
       'wiki-link-trigger',
       'wiki-link-update',
       'wiki-link-close',

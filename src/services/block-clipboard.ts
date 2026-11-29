@@ -72,12 +72,39 @@ export function payloadToPlainText(payload: BlockClipboardPayload): string {
         parts.push('  '.repeat(depth) + serializeTableTsv(readTableData(node.format)))
         continue
       }
-      parts.push('  '.repeat(depth) + node.content)
+      // 分割线没有正文：落剪贴板的可读形式就是 Markdown 的三个短横线
+      parts.push('  '.repeat(depth) + (node.type === 'divider' ? '---' : node.content))
       walk(node.children, depth + 1)
     }
   }
   walk(payload.blocks, 0)
   return parts.join('\n')
+}
+
+/** HTML 转义（外部粘贴面只输出文本与 hr，绝不输出源格式） */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/**
+ * text/html 兜底（编辑器 → 富文本）：分割线序列化为 `<hr role="separator">`，
+ * 其余块按段落输出纯文本。外部应用（Word / 飞书 / 浏览器）都能识别 hr 的水平分隔语义。
+ */
+export function payloadToHtml(payload: BlockClipboardPayload): string {
+  const walk = (nodes: BlockClipPayload[]): string =>
+    nodes.map((node) => {
+      if (node.type === 'divider') return '<hr role="separator">'
+      if (node.type === 'table') {
+        return `<pre>${escapeHtml(serializeTableTsv(readTableData(node.format)))}</pre>`
+      }
+      const text = escapeHtml(node.content).replace(/\n/g, '<br>')
+      return `<p>${text}</p>${walk(node.children)}`
+    }).join('\n')
+  return walk(payload.blocks)
 }
 
 /** execCommand 兜底（Tauri / 无剪贴板权限环境）：每个落盘路径的最后一级 */
@@ -96,10 +123,12 @@ function copyViaExecCommand(text: string): void {
 export async function writeClipboardPayload(payload: BlockClipboardPayload): Promise<void> {
   const json = JSON.stringify(payload)
   const text = payloadToPlainText(payload)
+  const html = payloadToHtml(payload)
   try {
     const item = new ClipboardItem({
       [COMIND_BLOCK_MIME]: new Blob([json], { type: COMIND_BLOCK_MIME }),
       'text/plain': new Blob([text], { type: 'text/plain' }),
+      'text/html': new Blob([html], { type: 'text/html' }),
     })
     await navigator.clipboard.write([item])
     return

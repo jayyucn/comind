@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { Extension } from '@tiptap/core'
 
 import { hasModalOpen } from '../composables/useModalKeyboard'
+import { isDividerShortcut } from '../utils/divider'
 import { docToText } from '../utils/editor-text'
 import { inlineMarksToHtml } from '../utils/inline-marks'
 
@@ -13,9 +14,29 @@ const EnterAsBlockExtension = Extension.create({
       Enter: ({ editor }) => {
         if (hasModalOpen()) return false
 
+        // 空段落输入 `---` 后回车：整段转分割线，光标交给其后的新空段落
+        if (isDividerShortcut(docToText(editor.state.doc))) {
+          editor.view.dom.dispatchEvent(new CustomEvent('enter-as-block', {
+            bubbles: true,
+            detail: { type: 'toDivider' }
+          }))
+          return true
+        }
+
         editor.view.dom.dispatchEvent(new CustomEvent('enter-as-block', {
           bubbles: true,
           detail: { type: 'split', pos: editor.state.selection.from }
+        }))
+        return true
+      },
+
+      // 空段落输入 `---` 后空格：同上，且这个空格本身不落到文档里
+      Space: ({ editor }) => {
+        if (hasModalOpen()) return false
+        if (!isDividerShortcut(docToText(editor.state.doc))) return false
+        editor.view.dom.dispatchEvent(new CustomEvent('enter-as-block', {
+          bubbles: true,
+          detail: { type: 'toDivider' }
         }))
         return true
       },
@@ -62,6 +83,17 @@ const EnterAsBlockExtension = Extension.create({
           return true
         }
         return false
+      },
+
+      // Delete 在行尾：若下方紧邻分割线则删掉它（不合并文本）。
+      // 用 cancelable 事件让块侧决定是否接管——不是分割线时保持原生 no-op。
+      Delete: ({ editor }) => {
+        if (hasModalOpen()) return false
+        const { $from, empty } = editor.state.selection
+        if (!empty || $from.parentOffset < $from.parent.content.size) return false
+        const event = new CustomEvent('delete-next-block', { bubbles: true, cancelable: true })
+        editor.view.dom.dispatchEvent(event)
+        return event.defaultPrevented
       },
 
       Tab: ({ editor }) => {

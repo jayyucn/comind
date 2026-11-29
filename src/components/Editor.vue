@@ -80,6 +80,10 @@ const emit = defineEmits<{
    */
   (e: 'moveLeft', x?: number): void
   (e: 'moveRight', x?: number): void
+  /** `---` + 回车/空格：空段落转分割线 */
+  (e: 'toDivider'): void
+  /** Delete 在行尾：携带原始事件供块侧同步 cancelable 判定 */
+  (e: 'deleteNext', event: Event): void
   (e: 'exitEdit'): void
   (e: 'cursor-change', pos: number): void
   /**

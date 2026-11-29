@@ -450,6 +450,16 @@ function hasEmbeddedContent(root: HTMLElement): boolean {
   return root.querySelector('img, .image-block, .cm-editor, video, canvas') !== null
 }
 
+/** 分割线块：整块入选，观感与点击选中（块选区整块色带）一致 */
+function isDividerBlock(root: HTMLElement): boolean {
+  return root.querySelector('.divider-render') !== null
+}
+
+/** 图片块：选中态由 ImageRender 自己的描边表达，不再铺选区色带 */
+function isImageBlock(root: HTMLElement): boolean {
+  return root.querySelector('.image-block, .image-frame') !== null
+}
+
 /** 文字行带的左缘：内层文本容器的 padding-left 之后（与文字 Range 矩形同位） */
 function textBandLeft(root: HTMLElement, boxLeft: number): number {
   const inner = root.firstElementChild as HTMLElement | null
@@ -475,11 +485,14 @@ function textBandLeft(root: HTMLElement, boxLeft: number): number {
  *    覆盖层同位叠两层，半透明色叠出更深的色块。故逐块收集后统一做行带归一化 +
  *    水平合并（见 `normalizeLineRects`）：每行只留一段、一行之内不叠层。
  *
- * 无文本节点的块分两类补色带（2026-10-22 用户样例）：
+ * 无文本节点的块按类型补色带（2026-10-22 用户样例）：
  * - 空白块（空行）：只在**行首**补一条窄条带，左缘与文字行带对齐（内层文本容器的
  *   padding 之后）——整行铺满会把「本来什么都没有的一行」画得像有内容，观感喧宾夺主。
- * - 图片块等有内嵌可见内容的块：保留整行色带（内容本身占据行宽）。
- * 两类都要求行盒非零：高度为 0 说明该块不可见（折叠子树被 display:none），
+ * - 分割线：铺整块色带，与点击选中（块选区）同观感。
+ * - 图片块：不铺色带，选中态由 ImageRender 自身的描边表达。
+ * - 代码块等有内嵌可见内容的块：保留整行色带（内容本身占据行宽）。
+ * 以上矩形都是终态，不参与行带归一化（否则全局行带高度会把窄条带撑成整块高）。
+ * 都要求行盒非零：高度为 0 说明该块不可见（折叠子树被 display:none），
  * 此时不补矩形（画出来反而凭空高亮一块看不见的区域）。
  * 这类块也不得牵连整条选区——拖拽时鼠标扫过空行是常态。端点落在这种块上时，
  * 该端点仍由相邻文本块的边界兜底（首侧取块首、尾侧取块末）。
@@ -503,7 +516,7 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
   const start = reversed ? head : anchor
   const end = reversed ? anchor : head
 
-  const perBlock: Array<{ root: HTMLElement; rects: RawRect[] }> = []
+  const perBlock: Array<{ root: HTMLElement; rects: RawRect[]; final?: boolean }> = []
   for (let i = Math.min(anchorIdx, headIdx); i <= Math.max(anchorIdx, headIdx); i++) {
     const el = all[i]
     const blockId = el.getAttribute('data-block-id')
@@ -518,6 +531,7 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
         perBlock.push({
           root,
           rects: [{ left: box.left, top: box.top, width: box.width, height: box.height }],
+          final: true,
         })
       }
       continue
@@ -526,27 +540,37 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
     const last = lastTextNode(root)
     if (!first || !last) {
       // 无文本节点的块：操作侧照样整块带走（删除整删、复制留空行），视觉必须跟上。
-      // 空白块 = 行首窄条带（左缘对齐文字行带）；图片块等有内嵌内容 = 整行色带。
+      // - 分割线：铺整块色带（与点击选中时的块选区同观感）
+      // - 图片块：选中态由 ImageRender 自身描边表达，不铺色带
+      // - 其他内嵌内容（代码块等）：整行色带
+      // - 空白块：行首窄条带（左缘对齐文字行带）
+      // 这些矩形都是**终态**，不参与行带归一化：否则全局行带高度（图片块可达数百 px）
+      // 会把窄条带撑成整块高，表现为「选区上方凭空多出一条竖直色带」。
       // 行盒高度为 0 说明该块不可见（折叠子树被 display:none），此时不补矩形
       // （画出来反而凭空高亮一块看不见的区域）。
       const box = root.getBoundingClientRect()
       if (box.width > 0 && box.height > 0) {
-        if (hasEmbeddedContent(root)) {
+        if (isDividerBlock(root)) {
+          // 块选区量的是 `.block` 盒（含 bullet 槽位），这里同源，避免与点击选中差一条边
+          const blockBox = el.getBoundingClientRect()
+          const b = blockBox.width > 0 && blockBox.height > 0 ? blockBox : box
           perBlock.push({
             root,
-            rects: [{ left: box.left, top: box.top, width: box.width, height: box.height }],
+            rects: [{ left: b.left, top: b.top, width: b.width, height: b.height }],
+            final: true,
           })
-        } else {
+        } else if (!isImageBlock(root)) {
           perBlock.push({
             root,
-            rects: [
-              {
-                left: textBandLeft(root, box.left),
-                top: box.top,
-                width: EMPTY_LINE_BAND_WIDTH,
-                height: box.height,
-              },
-            ],
+            rects: hasEmbeddedContent(root)
+              ? [{ left: box.left, top: box.top, width: box.width, height: box.height }]
+              : [{
+                  left: textBandLeft(root, box.left),
+                  top: box.top,
+                  width: EMPTY_LINE_BAND_WIDTH,
+                  height: box.height,
+                }],
+            final: true,
           })
         }
       }
@@ -577,10 +601,15 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
   // 行带高度：同块内各行共用一套行盒（同一字体/行高），取块内最高矩形即可；块内容
   // 全是 chip（无 chip 外文字）时本块矩形全是矮内联盒，借整条选区的行带兜底，
   // 否则纯 chip 块的高亮会比相邻文字行矮一截。
-  const globalBand = Math.max(0, ...perBlock.flatMap((b) => b.rects.map((r) => r.height)))
+  // 只统计 Range 派生的行矩形：整块色带（图片/表格）高度是块高，混进来会把行带撑爆。
+  const globalBand = Math.max(0, ...perBlock.filter(b => !b.final).flatMap((b) => b.rects.map((r) => r.height)))
 
   const out: SelectionRect[] = []
-  for (const { root, rects } of perBlock) {
+  for (const { root, rects, final } of perBlock) {
+    if (final) {
+      out.push(...rects)
+      continue
+    }
     const blockBand = Math.max(...rects.map((r) => r.height))
     const bandHeight = hasTextOutsideUnits(root) ? blockBand : Math.max(blockBand, globalBand)
     out.push(...normalizeLineRects(rects, bandHeight))

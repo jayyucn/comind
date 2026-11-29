@@ -359,6 +359,7 @@ onBeforeUnmount(() => {
           class="base-popover"
           role="dialog"
           data-testid="base-popover"
+          data-text-selection-ignore
           :style="panelStyle"
           @click.stop
         >
@@ -372,6 +373,7 @@ onBeforeUnmount(() => {
         class="base-popover"
         role="dialog"
         data-testid="base-popover"
+        data-text-selection-ignore
         :style="panelStyle"
       >
         <slot />
@@ -403,6 +405,17 @@ onBeforeUnmount(() => {
   max-width: 90vw;
   max-height: 80vh;
   overflow: auto;
+  // 悬浮菜单不参与正文选区：拖拽选字经过浮层时，不能把按钮/标签一起选进去。
+  // 输入面单独放行，弹层里的搜索框、字段编辑器仍要能选中文字。
+  user-select: none;
+  -webkit-user-select: none;
+
+  :deep(input),
+  :deep(textarea),
+  :deep([contenteditable]:not([contenteditable='false'])) {
+    user-select: text;
+    -webkit-user-select: text;
+  }
 }
 
 /* 轻弹层编排（ADR-0053）：base 入 / fast 出（出场永远比入场快） */

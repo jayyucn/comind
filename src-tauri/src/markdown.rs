@@ -196,8 +196,13 @@ fn serialize_block_tree(tree: &BlockTree, properties: &[FieldValue]) -> String {
                     lines.push(format!("{}{}", indent, table_line));
                 }
             } else if block.r#type == "divider" {
-                // 纯视觉断点在 markdown 里有原生对应（hr），导出不丢章节边界
+                // 纯视觉断点在 markdown 里有原生对应（hr），导出不丢章节边界。
+                // 前后各留一个空行：紧贴上一行文本的 `---` 会被解析成 setext 标题。
+                if lines.last().map(|l| !l.trim().is_empty()).unwrap_or(false) {
+                    lines.push(String::new());
+                }
                 lines.push(format!("{}---", indent));
+                lines.push(String::new());
             } else if block.r#type == "heading" {
                 let format: serde_json::Value =
                     serde_json::from_str(&block.format).unwrap_or_default();
@@ -701,4 +706,55 @@ pub fn import_all(
         templates_imported,
         strategy: strategy.to_string(),
     })
+}
+
+#[cfg(test)]
+mod divider_markdown_tests {
+    use super::*;
+
+    fn block(id: &str, r#type: &str, content: &str) -> Block {
+        Block {
+            id: id.to_string(),
+            page_id: "p".to_string(),
+            parent_id: None,
+            pos: 0,
+            content: content.to_string(),
+            format: "{}".to_string(),
+            r#type: r#type.to_string(),
+            created_at: 0,
+            updated_at: 0,
+            version: 0,
+            deleted_at: None,
+            tags: Vec::new(),
+        }
+    }
+
+    /// 验收 7：分割线导出为独立一行 `---`，前后各一个空行（紧贴文本会被读成 setext 标题）
+    #[test]
+    fn divider_exports_with_blank_lines_around() {
+        let mut tree = BlockTree {
+            block_map: HashMap::new(),
+            root_blocks: vec!["t1".into(), "d".into(), "t2".into()],
+            children_map: HashMap::new(),
+        };
+        tree.block_map.insert("t1".into(), block("t1", "text", "上"));
+        tree.block_map.insert("d".into(), block("d", "divider", ""));
+        tree.block_map.insert("t2".into(), block("t2", "text", "下"));
+
+        assert_eq!(serialize_block_tree(&tree, &[]), "- 上\n\n---\n\n- 下");
+    }
+
+    /// 分割线在文档首块（旧数据）时也不产生前导空行
+    #[test]
+    fn leading_divider_has_no_leading_blank_line() {
+        let mut tree = BlockTree {
+            block_map: HashMap::new(),
+            root_blocks: vec!["d".into(), "t".into()],
+            children_map: HashMap::new(),
+        };
+        tree.block_map.insert("d".into(), block("d", "divider", ""));
+        tree.block_map.insert("t".into(), block("t", "text", "正文"));
+
+        assert_eq!(serialize_block_tree(&tree, &[]), "---\n\n- 正文");
+    }
 }

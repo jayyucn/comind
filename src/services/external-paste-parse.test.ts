@@ -26,6 +26,11 @@ describe('parseExternalPaste — 纯文本', () => {
     expect(forest.every(b => b.type === 'text')).toBe(true)
   })
 
+  test('单独一行的三个短横线转为分割线（本仓标题只认 # 前缀）', () => {
+    const forest = parseExternalPaste({ plain: '上文\n---\n下文\n---\n---\n末尾' })
+    expect(forest.map(b => b.type)).toEqual(['text', 'divider', 'text', 'divider', 'text'])
+  })
+
   test('每行 trim 且跳过空行', () => {
     const forest = parseExternalPaste({ plain: '  a  \n\n\nb\n   \n' })
     expect(forest.map(b => b.content)).toEqual(['a', 'b'])
@@ -122,6 +127,19 @@ describe('parseExternalPaste — HTML（优先于纯文本）', () => {
     const html = '<custom-tag>自定义内容</custom-tag>'
     const forest = parseExternalPaste({ html })
     expect(contents(forest)).toEqual(['自定义内容'])
+  })
+
+  test('<hr> 映射为 divider 块（原线型/颜色/宽度丢弃）', () => {
+    const html = '<p>上</p><hr style="border:2px dashed red"><p>下</p>'
+    const forest = parseExternalPaste({ html })
+    expect(forest.map(b => b.type)).toEqual(['text', 'divider', 'text'])
+    expect(forest[1]).toMatchObject({ content: '', children: [], format: null, properties: null })
+  })
+
+  test('连续 <hr> 合并为一条分割线', () => {
+    const html = '<hr><hr><hr><p>后</p>'
+    const forest = parseExternalPaste({ html })
+    expect(forest.map(b => b.type)).toEqual(['divider', 'text'])
   })
 
   test('<br> 视为换行拆分为多个 block', () => {

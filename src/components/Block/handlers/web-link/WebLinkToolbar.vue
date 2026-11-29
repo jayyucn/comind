@@ -213,6 +213,7 @@ async function switchTo(view: WebLinkView): Promise<void> {
       <div
         class="wl-toolbar"
         :class="{ 'is-editing': editing }"
+        data-text-selection-ignore
       >
         <div
           v-if="editing"
@@ -339,6 +340,9 @@ async function switchTo(view: WebLinkView): Promise<void> {
   align-items: center;
   gap: 2px;
   padding: 3px 4px;
+  /* 悬浮菜单不参与正文选区；编辑态的标题/链接输入框仍可选中文字 */
+  user-select: none;
+  -webkit-user-select: none;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md, 6px);
   background: var(--bg-base2, var(--bg-base));
@@ -411,6 +415,12 @@ async function switchTo(view: WebLinkView): Promise<void> {
 
 .wl-edit-confirm:hover {
   background: var(--accent-hover, var(--accent));
+}
+
+/* 编辑态的标题/链接输入框必须能选文字（父级 user-select:none 会继承下来） */
+.wl-toolbar input {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .wl-toolbar-btn {

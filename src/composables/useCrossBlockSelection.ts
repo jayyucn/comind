@@ -37,7 +37,7 @@ import {
 } from '../services/table-cell-range'
 import { readTableData } from '../services/table-model'
 import type { BlockOffset, TextRange } from '../services/text-range'
-import { snapTextRangeToUnits, textRangeToText } from '../services/text-range'
+import { normalizeTextRange, snapTextRangeToUnits, textRangeToText } from '../services/text-range'
 
 /** 格选区：表格内两个格坐标张成的矩形（行列都含端点） */
 export interface CellSelection {
@@ -275,6 +275,21 @@ export function useCrossBlockSelection() {
     // 已固化看 anchorIds、未固化看 selectedIds —— 互斥保证同一时刻只有一个非空，故看当前块选区即可
     const s = state.value
     return s.kind === 'block' && s.ids.has(blockId)
+  }
+
+  /**
+   * 块是否落在当前文本选区内（含两端点块）。
+   *
+   * 供无光标叶块（分割线 / 图片）复用「选中」视觉：文本拖拽不会产生块选区，
+   * `isBlockSelected` 恒为 false，这两类块便没有点击选中时的反馈。
+   */
+  function isBlockInTextRange(blockId: string): boolean {
+    const range = textRange.value
+    if (!range) return false
+    const block = blockStore.getBlock(blockId)
+    if (!block) return false
+    const { start, end, middleBlockIds } = normalizeTextRange(blockStore.getBlocksByPage(block.pageId), range)
+    return blockId === start.blockId || blockId === end.blockId || middleBlockIds.includes(blockId)
   }
 
   // ── 文本选区（ADR-0035 D1/D3）──
@@ -575,6 +590,7 @@ export function useCrossBlockSelection() {
     selectAll,
     selectBlocks,
     isBlockSelected,
+    isBlockInTextRange,
     copyToClipboard,
     deleteSelected,
     startTextTracking,

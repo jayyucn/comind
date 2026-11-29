@@ -336,6 +336,7 @@ onBeforeUnmount(() => {
       v-if="visible && state"
       ref="toolbarEl"
       class="inline-format-toolbar"
+      data-text-selection-ignore
       :style="{ left: `${position.left}px`, top: `${position.top}px` }"
       @mousedown.prevent
     >
@@ -421,6 +422,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
+  /* 工具条不参与正文选区：拖拽选字经过时，B/I/U/S/A 不能被浏览器一并选中 */
+  user-select: none;
+  -webkit-user-select: none;
   padding: 4px;
   background:
     var(--corner-glow) padding-box,

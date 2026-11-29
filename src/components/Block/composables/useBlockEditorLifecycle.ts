@@ -434,11 +434,83 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
   }
 
   const handleMerge = withContentSync(async () => {
+    const prev = blockStore.findPreviousVisibleBlock(blockId.value)
+    // 行首退格紧邻分割线：只删这条线，两段文字不合并，光标留在原文字位置。
+    // 分割线没有文本可并入，走 mergeWithPrevious 会把正文塞进一个 type='divider' 的块里。
+    if (prev?.type === 'divider') {
+      await blockStore.deleteBlock(prev.id)
+      // 当前块保持编辑态，光标本就在行首；重建后再确认一次落点
+      editorRef.value?.focus(1)
+      return
+    }
     editorStore.deactivateBlock()
     const result = await blockStore.mergeWithPrevious(blockId.value)
     if (result) {
       editorStore.activateBlock(result.id, result.cursorPos)
     }
+  })
+
+  /**
+   * `Delete` 在段落行尾：删除下方紧邻的分割线，不合并文本。
+   * 是否接管由调用方（Block）同步判定并 preventDefault，这里只负责执行。
+   */
+  async function handleDeleteNext(): Promise<void> {
+    const next = blockStore.findNextVisibleBlock(blockId.value)
+    if (next?.type !== 'divider') return
+    await blockStore.deleteBlock(next.id)
+    // 当前块保持编辑态，光标仍在行尾；重建后再确认一次落点
+    editorRef.value?.focus('end')
+  }
+
+  /**
+   * `---` + Enter/Space：空段落就地转分割线，并在其后新建空段落承接光标。
+   *
+   * 两条结构约束在这里落地：
+   * - 分割线不能是文档首块：首块输入 `---` 时保留原段落（清掉字面），线插到它后面；
+   * - 同位置不连续两块：上方紧邻已是分割线时不再新增，复用上方那条。
+   */
+  const handleToDivider = withContentSync(async () => {
+    const block = blockStore.getBlock(blockId.value)
+    if (!block) return
+    editorStore.deactivateBlock()
+    // 等编辑器卸载保存落地再改写正文，否则卸载时的 save 会把 `---` 写回来
+    await nextTick()
+
+    const prev = blockStore.findPreviousVisibleBlock(block.id)
+
+    if (blockStore.isFirstDocumentBlock(block.id)) {
+      await blockStore.updateBlockContent(block.id, '')
+      // 空页的页面根块（无父级、不渲染）：分割线只能作为它的子块，不能造同级孤儿
+      if (!block.parentId) {
+        const divider = await blockStore.createBlock({
+          pageId: block.pageId,
+          parentId: block.id,
+          content: '',
+          type: 'divider',
+        })
+        const caret = await blockStore.insertAtPosition(block.pageId, block.id, '', divider, [], false)
+        editorStore.activateBlock(caret.id, 1)
+        return
+      }
+      const divider = await blockStore.insertAtPosition(block.pageId, block.parentId, '', block, [], false)
+      await blockStore.updateBlockType(divider.id, 'divider')
+      const caret = await blockStore.insertAtPosition(block.pageId, divider.parentId, '', divider, [], false)
+      editorStore.activateBlock(caret.id, 1)
+      return
+    }
+
+    await blockStore.updateBlockContent(block.id, '')
+    await blockStore.updateBlockType(block.id, 'divider')
+
+    if (prev?.type === 'divider') {
+      await blockStore.deleteBlock(block.id)
+      const caret = await blockStore.insertAtPosition(prev.pageId, prev.parentId, '', prev, [], false)
+      editorStore.activateBlock(caret.id, 1)
+      return
+    }
+
+    const caret = await blockStore.insertAtPosition(block.pageId, block.parentId, '', block, [], false)
+    editorStore.activateBlock(caret.id, 1)
   })
 
   async function handleDelete() {
@@ -550,7 +622,8 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
    * segments 已失效时才等一次（`awaitSegmentsIfStale`）。
    */
   const handleMoveUp = withContentSync(async (x?: number) => {
-    const prevBlock = blockStore.findPreviousVisibleBlock(blockId.value)
+    // 跳过分割线：它没有光标，落上去等于「光标消失」
+    const prevBlock = blockStore.findPreviousFocusableBlock(blockId.value)
     if (prevBlock) {
       await awaitSegmentsIfStale()
       // 上移落到上一块的末行，保持源块水平列位置（短块由 posAtCoords 钳制）
@@ -561,7 +634,8 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
   }, { flush: false })
 
   const handleMoveDown = withContentSync(async (x?: number) => {
-    const nextBlock = blockStore.findNextVisibleBlock(blockId.value)
+    // 跳过分割线（同 handleMoveUp）
+    const nextBlock = blockStore.findNextFocusableBlock(blockId.value)
     if (nextBlock) {
       await awaitSegmentsIfStale()
       // 下移落到下一块的首行，保持源块水平列位置（短块由 posAtCoords 钳制）
@@ -581,7 +655,7 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
    * 压根不上报 ⇒ 一旦事件接通就必然「左键没反应」。
    */
   const handleMoveLeft = withContentSync(async () => {
-    const prevBlock = blockStore.findPreviousVisibleBlock(blockId.value)
+    const prevBlock = blockStore.findPreviousFocusableBlock(blockId.value)
     if (prevBlock) {
       await awaitSegmentsIfStale()
       editorStore.setArrowFocus(null, 'last')
@@ -592,7 +666,7 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
 
   /** 块尾右移 → 下一块首行行首（不保持列，emit 的 x 有意忽略）；在块尾的判定同 handleMoveLeft。 */
   const handleMoveRight = withContentSync(async () => {
-    const nextBlock = blockStore.findNextVisibleBlock(blockId.value)
+    const nextBlock = blockStore.findNextFocusableBlock(blockId.value)
     if (nextBlock) {
       await awaitSegmentsIfStale()
       editorStore.setArrowFocus(null, 'first')
@@ -912,6 +986,8 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     withContentSync,
     handleSplit,
     handleMerge,
+    handleDeleteNext,
+    handleToDivider,
     handleDelete,
     handleIndent,
     handleOutdent,

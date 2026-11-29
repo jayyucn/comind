@@ -1144,6 +1144,79 @@ export const useBlockStore = defineStore('blocks', () => {
   }
 
   /**
+   * 下一个**可聚焦**的可见块：跳过 divider 这类无光标叶块。
+   *
+   * 方向键落点必须用它：divider 没有编辑器，落到它上面等于「光标消失」。
+   * 其余无编辑态块（image/embed/query）仍按原口径返回 —— 它们激活后有块级交互面，
+   * 只有 divider 是纯装饰、不承载焦点（本需求「无光标叶块」前提）。
+   */
+  function findNextFocusableBlock(blockId: string): Block | undefined {
+    let current = findNextVisibleBlock(blockId)
+    let guard = 0
+    while (current && current.type === 'divider' && guard++ < blocks.value.length) {
+      current = findNextVisibleBlock(current.id)
+    }
+    return current
+  }
+
+  /** 上一个**可聚焦**的可见块（跳过 divider），口径同 findNextFocusableBlock */
+  function findPreviousFocusableBlock(blockId: string): Block | undefined {
+    let current = findPreviousVisibleBlock(blockId)
+    let guard = 0
+    while (current && current.type === 'divider' && guard++ < blocks.value.length) {
+      current = findPreviousVisibleBlock(current.id)
+    }
+    return current
+  }
+
+  /**
+   * 是否文档序第一块（视觉上的首个块）。
+   *
+   * 页面根块（parentId === null）不渲染，可见首块是它的第一个子块；根块本身
+   * （空页）也算首块。分割线的结构约束「不能作为文档首块」按本判据执行。
+   *
+   * 不能用 `!findPreviousVisibleBlock()`：该函数在无前兄弟时返回**父块**，
+   * 根块的第一个子块因此会被误判成「有上一块」。
+   */
+  function isFirstDocumentBlock(blockId: string): boolean {
+    const block = blocks.value.find(b => b.id === blockId)
+    if (!block) return false
+    const pageBlocks = blocks.value.filter(b => b.pageId === block.pageId)
+    const root = pageBlocks.find(b => b.parentId === null)
+    if (!root) {
+      // 异常数据（无根块）：退回按 pos 的首块
+      return [...pageBlocks].sort((a, b) => a.pos - b.pos)[0]?.id === blockId
+    }
+    const first = getSortedChildren(blocks.value, root.id, block.pageId)[0]
+    // 根块本身：只有空页（无可见子块）时它才是首块
+    if (block.id === root.id) return !first
+    return first?.id === blockId
+  }
+
+  /**
+   * 同一父级下相邻分割线去重（保留先出现的一条）。
+   *
+   * 只对传入的父级组生效：粘贴/插入之后调用，避免动到用户其它位置的既有数据。
+   * keepId 可指定「保留哪一条」——插入路径上先把新块落下来，再决定去重方向。
+   */
+  async function collapseAdjacentDividers(pageId: string, parentIds: Iterable<string | null>): Promise<string[]> {
+    const doomed: string[] = []
+    const seenParents = new Set<string | null>()
+    for (const parentId of parentIds) {
+      if (seenParents.has(parentId)) continue
+      seenParents.add(parentId)
+      const siblings = getSortedChildren(blocks.value, parentId, pageId)
+      for (let i = 1; i < siblings.length; i++) {
+        if (siblings[i]!.type === 'divider' && siblings[i - 1]!.type === 'divider') {
+          doomed.push(siblings[i]!.id)
+        }
+      }
+    }
+    if (doomed.length > 0) await deleteBlocks(doomed)
+    return doomed
+  }
+
+  /**
    * 把 source 块并入 target 块（合并的落点，见 mergeWithPrevious / applyTextRangeDeletion）
    *
    * 1. target 内容整体替换为 mergedContent（由调用方决定裁剪/拼接结果）
@@ -2373,6 +2446,10 @@ export const useBlockStore = defineStore('blocks', () => {
     findLastVisibleDescendant,
     findNextBlockInTreeOrder,
     findNextVisibleBlock,
+    findNextFocusableBlock,
+    findPreviousFocusableBlock,
+    isFirstDocumentBlock,
+    collapseAdjacentDividers,
     reconcileCollapse,
     indent,
     outdent,

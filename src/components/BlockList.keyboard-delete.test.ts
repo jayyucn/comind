@@ -187,6 +187,64 @@ describe('BlockList 删除键四格分派（#95 / #96）', () => {
     wrapper.unmount()
   })
 
+  test('分割线块选区 + Delete：整块删除，前后段落保留（验收 2）', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-keydel-divider'
+
+    const above = await store.createBlock({ pageId, content: '上' })
+    const divider = await store.createBlock({ pageId, content: '', type: 'divider' })
+    const below = await store.createBlock({ pageId, content: '下' })
+
+    const wrapper = mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    selection.selectBlocks([divider.id])
+    expect(selection.isBlockSelected(divider.id)).toBe(true)
+
+    const ev = dispatchDeleteKey('Delete')
+    await flushAsync()
+
+    expect(ev.defaultPrevented).toBe(true)
+    expect(store.blocks.find(x => x.id === divider.id)).toBeUndefined()
+    expect(store.blocks.find(x => x.id === above.id)).toBeDefined()
+    expect(store.blocks.find(x => x.id === below.id)).toBeDefined()
+
+    wrapper.unmount()
+  })
+
+  test('分割线选中态 + 方向键：退出选区并把光标交给相邻段落', async () => {
+    const store = useBlockStore()
+    const editorStore = useEditorStore()
+    const pageId = 'page-arrow-divider'
+
+    const above = await store.createBlock({ pageId, content: '上' })
+    const divider = await store.createBlock({ pageId, content: '', type: 'divider' })
+    const below = await store.createBlock({ pageId, content: '下' })
+
+    const wrapper = mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    selection.selectBlocks([divider.id])
+
+    const down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(down)
+    await flushAsync()
+
+    expect(down.defaultPrevented).toBe(true)
+    expect(selection.isBlockSelected(divider.id)).toBe(false)
+    expect(editorStore.activeBlockId).toBe(below.id)
+
+    // 再选中分割线，向上方向键落到上方段落
+    selection.selectBlocks([divider.id])
+    const up = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(up)
+    await flushAsync()
+
+    expect(up.defaultPrevented).toBe(true)
+    expect(selection.isBlockSelected(divider.id)).toBe(false)
+    expect(editorStore.activeBlockId).toBe(above.id)
+
+    wrapper.unmount()
+  })
+
   test('无选区时删除键不接管（保留编辑器/浏览器默认）', async () => {
     const store = useBlockStore()
     const pageId = 'page-keydel-none'

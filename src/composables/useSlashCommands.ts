@@ -391,24 +391,39 @@ async function insertDivider({ editor, blockId }: CommandProps) {
   const anchor = blockStore.getBlock(blockId)
   if (!anchor) return
 
-  const text = editor.getText().trim()
-  const hasChildren = blockStore.getChildren(blockId).length > 0
-
-  if (text === '' && !hasChildren) {
-    await blockStore.updateBlockContent(blockId, '')
-    await blockStore.updateBlockType(blockId, 'divider')
+  // 同位置不连续两块：上下紧邻已是分割线时不再新增，直接选中那一条
+  const adjacent = [blockStore.findPreviousVisibleBlock(blockId), blockStore.findNextVisibleBlock(blockId)]
+    .find(b => b?.type === 'divider')
+  if (adjacent) {
     editorStore.deactivateBlock()
+    editorStore.requestBlockSelection(adjacent.id)
     return
   }
 
+  const text = editor.getText().trim()
+  const hasChildren = blockStore.getChildren(blockId).length > 0
+
   const isRoot = anchor.parentId === null || anchor.id === editorStore.blockModalBlockId
+  // 结构约束：分割线不能是文档首块 —— 首块就地转会让线上无标题/首段可落。
+  // 首块输入 `/divider` 改为「在其后插入」，原块保留为段落。
+  const isFirstBlock = blockStore.isFirstDocumentBlock(blockId)
+
+  if (text === '' && !hasChildren && !isRoot && !isFirstBlock) {
+    await blockStore.updateBlockContent(blockId, '')
+    await blockStore.updateBlockType(blockId, 'divider')
+    editorStore.deactivateBlock()
+    editorStore.requestBlockSelection(blockId)
+    return
+  }
+
   if (isRoot) {
-    await blockStore.createBlock({
+    const created = await blockStore.createBlock({
       pageId: anchor.pageId,
       parentId: anchor.id,
       content: '',
       type: 'divider',
     })
+    editorStore.requestBlockSelection(created.id)
     return
   }
 
@@ -421,6 +436,7 @@ async function insertDivider({ editor, blockId }: CommandProps) {
     false,
   )
   await blockStore.updateBlockType(created.id, 'divider')
+  editorStore.requestBlockSelection(created.id)
 }
 
 /**

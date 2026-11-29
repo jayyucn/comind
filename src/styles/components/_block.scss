@@ -174,6 +174,9 @@
   margin-right: 8px;
 }
 
+// 分割线处于选中态时手柄常显：它没有可聚焦的正文，手柄是块级操作的唯一入口
+// （需求 6.1「整块加浅蓝底与选中框，手柄常显」）。
+.block-row:has(.divider-render.is-selected) .block-entry-icon,
 .block-row:hover .block-entry-icon,
 .block-bullet:hover .block-entry-icon {
   opacity: 1;
@@ -194,6 +197,28 @@
   pointer-events: auto;
   border-color: var(--border-light);
   transition-delay: 0s;
+}
+
+// 非法拖拽被拒绝：手柄抖一下（需求 6.4「拒绝并回弹，同时把手柄轻微抖动一次」）
+.block-entry-icon.is-drop-rejected {
+  animation: block-entry-reject-shake 320ms var(--ease-out);
+}
+
+@keyframes block-entry-reject-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+
+// 拖拽建立选区期间（文本或块级）不显示任何块左侧浮动按钮：
+// 鼠标扫过块行时不能让可点按钮浮出来（需求：拖拽选区时不要任何弹窗，
+// 甚至块左侧的浮动按钮）。!important：Block 的 scoped hover 规则带
+// [data-v] 属性，特异性更高且后注入。
+.block-root-list.is-selection-dragging .block-entry-icon,
+.block-root-list.is-selection-dragging .bullet-chevron,
+.block-root-list.is-selection-dragging .image-toolbar {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .block-entry-icon:hover {
@@ -370,13 +395,47 @@ $block-entry-corner-height: 12px;
   min-width: 0;
 }
 
-// ===== 分割线块（纯视觉章节断点）=====
-// 通栏细实线：与正文列同宽（挂在 .block-content 内，左边界即正文起点），
-// 上下留白走 space token，避免硬编码。content 恒为空，不承载任何文字。
+// ===== 分割线块（无光标叶块）=====
+// 可见 1px、可点 24px：热区不足时点击会滑到相邻段落，表现为「点不准、光标乱跳」。
+// 通栏细实线：与正文列同宽（挂在 .block-content 内，左边界即正文起点）。
+// content 恒为空，不承载任何文字；上下留白走 space token，避免硬编码。
 .divider-render {
-  height: 1px;
-  background: var(--border);
+  display: flex;
+  align-items: center;
+  height: 24px;
   margin: var(--space-3) 0;
+  cursor: default;
+  outline: none;
+}
+
+// 线本体：不随字号缩放、不随内容宽度变化
+.divider-line {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--divider);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+// 悬停加深：提示「这是一块可操作的块」，但不制造第二条线
+.divider-render:hover .divider-line,
+.divider-render.is-selected .divider-line {
+  background: var(--text-tertiary);
+}
+
+// 键盘聚焦态与选中态一致（容器只有一条线，焦点框会很吵）
+.divider-render:focus-visible .divider-line {
+  background: var(--text-secondary);
+}
+
+// 只读表面（Ideas 快照 / 嵌入子树）：保持线色，不做悬停反馈，也不出现手柄（需求 7/9）
+.divider-render.is-readonly {
+  cursor: default;
+}
+
+.divider-render.is-readonly .divider-line,
+.divider-render.is-readonly:hover .divider-line {
+  background: var(--divider);
 }
 
 // ===== 高亮块（format.callout）=====

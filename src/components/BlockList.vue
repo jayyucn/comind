@@ -41,6 +41,7 @@ import { usePageStore } from '../stores/pages'
 import type { Block, TreeNode } from '../types/block'
 import { type BlockAlign,blockAlignOf } from '../utils/block-align'
 import { sortByDocumentOrderIds } from '../utils/block-helpers'
+import { isDividerPayload } from '../utils/divider'
 import { linkTitleRejectionHint } from '../utils/inline-link'
 import {
   clearInlineMarkRange,
@@ -105,7 +106,17 @@ useParentTaskStatusSync(() => props.pageId)
 
 // ── 拖拽结束：先按落位意图校正 tree（Sortable 的吸附结果不等同于判定意图），再同步回 store ──
 function handleDragEnd(intent?: DragEndIntent | null) {
-  if (intent) applyDropTarget(tree.value, intent.draggedId, intent.target)
+  if (intent) {
+    applyDropTarget(tree.value, intent.draggedId, intent.target)
+    // 分割线不能作为文档首块：拖到首块之前拒绝并回弹 ——
+    // 树复原到 store 的既有顺序（Sortable 的 DOM 位移随重渲染弹回），且不落库。
+    const dragged = blockStore.getBlock(intent.draggedId)
+    if (dragged?.type === 'divider' && tree.value[0]?.block.id === intent.draggedId) {
+      syncFromStore()
+      shakeRejectedDrag(intent.draggedId)
+      return
+    }
+  }
   // 搬迁影响面：新父块「获得」子节点、旧父块「可能失去」（ADR-0045 D2/D4 对账输入）
   const affected = { gained: new Set<string>(), emptied: new Set<string>() }
   const changed = syncTreeToStore(tree.value, rootBlockId.value, blockStore.blocks, undefined, affected)
@@ -123,6 +134,21 @@ function handleDragEnd(intent?: DragEndIntent | null) {
   for (const id of affected.gained) touchedParents.add(id)
   for (const id of affected.emptied) touchedParents.add(id)
   blockStore.scheduleOrderedListReindex(props.pageId, { parents: touchedParents })
+}
+
+/**
+ * 拖拽被拒绝时的反馈：让该块的入口手柄轻微抖动一次。
+ * 树已复原（回弹）后再取 DOM —— syncFromStore 触发的重渲染会换掉节点。
+ */
+function shakeRejectedDrag(blockId: string) {
+  nextTick(() => {
+    const icon = rootEl.value?.querySelector<HTMLElement>(
+      `[data-block-id="${blockId}"] .block-entry-icon`,
+    )
+    if (!icon) return
+    icon.classList.add('is-drop-rejected')
+    setTimeout(() => icon.classList.remove('is-drop-rejected'), 320)
+  })
 }
 
 // ── 末尾空块（续写入口）与底部留白单击 ──
@@ -565,6 +591,28 @@ async function handleDocKeyDown(e: KeyboardEvent) {
     }
     return
   }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    // 分割线选中态 + 方向键：退出块选区，把光标交给相邻可聚焦块。
+    // 分割线没有文本光标，选中态是它唯一的落点；方向键是「接着写」的键盘近路
+    //（与点击热区上下 6px 边缘同一语义）。
+    const ordered = sortByDocumentOrderIds([...selection.anchorIds], blockStore.blocks)
+    if (ordered.length === 1) {
+      const block = blockStore.getBlock(ordered[0])
+      if (block?.type === 'divider') {
+        e.preventDefault()
+        const target = e.key === 'ArrowDown'
+          ? blockStore.findNextFocusableBlock(block.id)
+          : blockStore.findPreviousFocusableBlock(block.id)
+        if (target) {
+          selection.clearSelection()
+          selection.clearTextSelection()
+          if (e.key === 'ArrowDown') editorStore.activateBlock(target.id, 1)
+          else editorStore.activateBlock(target.id)
+        }
+        return
+      }
+    }
+  }
   if (e.key === 'Enter') {
     // 跨块选区态下按 Enter：在当前选中块【上方】插入空文本块并聚焦。
     // image/embed 等无编辑态块无法用行内 Enter 建块，此分支补齐该路径
@@ -807,7 +855,11 @@ function landOnChangedBlocks(ids: string[]): void {
   // 再 activate 一次会把选区顶到行尾，等于白恢复。别页编辑态本就 `activeId` 非空，同样不抢
   // （与 useUndoRestore.runUndoOrRedo 的「只退**目标页**的编辑态」守卫同口径）。
   const activeId = editorStore.activeBlockId
-  if (!activeId) {
+  if (blockStore.getBlock(target)?.type === 'divider') {
+    // 分割线没有光标：撤销/重做恢复它以块选中态承接落点（需求 6.3 / 验收 10）。
+    // 不能用 activateBlock —— 它没有编辑器，激活后既无光标也无选区，等于「撤了但看不出来」。
+    selection.selectBlocks([target])
+  } else if (!activeId) {
     editorStore.activateBlock(target)
   }
   // 滚动目标：光标落在哪就滚哪（恢复的选区可能在另一块，不能让视口停在别处）
@@ -1011,6 +1063,15 @@ async function handleDocPaste(e: ClipboardEvent) {
     // 同一个 id 在两页并存（见 restoreEntry 的快照 id 剔除）
     linkCrossPageMove(outcome.movedFromPageId, props.pageId)
   }
+  // 分割线相邻去重（需求 6.5）：剪贴板里带分割线、或锚点本身就是分割线时，
+  // 把「与既有线相邻」的那条并掉 —— 同一位置不允许连续两块。
+  if (outcome.blocks.length > 0) {
+    const anchorIsDivider = !!anchorBlockId && blockStore.getBlock(anchorBlockId)?.type === 'divider'
+    if (anchorIsDivider || forest.some(isDividerPayload)) {
+      const parents = new Set<string | null>(outcome.blocks.map(b => b.parentId))
+      await blockStore.collapseAdjacentDividers(props.pageId, parents)
+    }
+  }
   // 粘贴目标为空活动块（无选区）：插入后清掉空壳，避免残留空行（仅限本页块）。
   // 搬移时同样适用 —— 被清掉的是锚点空壳，不是搬来的块。
   if (outcome.blocks.length > 0 && !selection.anchorIds.size && anchorBlockId) {
@@ -1031,6 +1092,24 @@ async function handleDocPaste(e: ClipboardEvent) {
 const selection = useCrossBlockSelection()
 provide<CrossBlockSelection>('crossBlockSelection', selection)
 provide('onDragEnd', handleDragEnd)
+
+/**
+ * 程序化块选中（插入分割线后「直接进入选中态」）：插入入口（斜杠菜单等）在 BlockList
+ * 之外，拿不到本实例的选区，经 editorStore 交接一个块 id。只认本页块；双 pane 同页时
+ * 两边各自选中，视觉一致。请求用完即清。
+ */
+watch(
+  () => editorStore.pendingBlockSelect,
+  (request) => {
+    if (!request) return
+    const block = blockStore.getBlock(request.blockId)
+    editorStore.clearBlockSelectionRequest()
+    if (!block || block.pageId !== props.pageId) return
+    selection.clearTracking()
+    selection.clearTextSelection()
+    selection.selectBlocks([block.id])
+  },
+)
 
 // ── 文本选区覆盖层高亮（ADR-0035 D4）──
 const highlightRects = ref<SelectionRect[]>([])
@@ -1104,6 +1183,8 @@ const {
 } = useWebLinkChipToolbar()
 
 function onChipMouseOver(e: MouseEvent): void {
+  // 拖拽建立选区期间不弹网页链接浮条（即使指针刚好扫过 chip）
+  if (isSelectionDragging.value) return
   const target = e.target as HTMLElement | null
   const chip = target?.closest?.('.web-link-chip') as HTMLElement | null
   if (!chip || !rootEl.value?.contains(chip)) return
@@ -1231,10 +1312,37 @@ function commonColorToken(
  * 选区只要触及 code 块，就不给通用文本浮条喂 range —— 浮条收起，但选区本身
  * （高亮/复制/删除）照常，故不能改选区状态，只能在这里掐浮条的唯一信号。
  */
+/**
+ * 正在拖拽建立选区（文本或块级），或已按下、手势已武装。
+ *
+ * 期间任何浮层都不得出现：格式工具条要等 mouseup 后再弹，块左侧的入口按钮也不浮出。
+ * 用「武装 + 拖拽中」两个状态而不是只看拖拽标志 —— 按下后指针刚移动的几像素里还没有
+ * 选区，但用户已经在拖拽语境里了。
+ */
+const isSelectionDragging = computed(() =>
+  selection.isDragging.value
+  || selection.dragStartBlockId.value !== null
+  || selection.textDragAnchor.value !== null
+  || selection.isTextDragging.value)
+
+// 拖拽一开始就把已打开的网页链接浮条收掉：拖拽期间不允许任何浮层留在屏幕上
+watch(isSelectionDragging, (dragging) => {
+  if (dragging) hideChipToolbarNow()
+})
+
+/** 行内格式工具条只服务文字落点：落点在这些块上时没有可格式化的文字目标 */
+const NO_INLINE_FORMAT_TYPES = new Set<string>(['image', 'divider', 'table'])
+
 const formatToolbarRange = computed(() => {
+  // 拖拽过程中不弹格式工具条：选区落定（mouseup）后再出现
+  if (isSelectionDragging.value) return null
   const tr = selection.textRange.value
   if (!tr) return null
-  return textRangeIncludesBlockType(blockStore.getBlocksByPage(props.pageId), tr, 'code') ? null : tr
+  const blocks = blockStore.getBlocksByPage(props.pageId)
+  // 落点（head）是非文本块：例如从文字拖到图片上，工具条不应锚在起点文字块上方
+  const headBlock = blocks.find(block => block.id === tr.head.blockId)
+  if (headBlock && NO_INLINE_FORMAT_TYPES.has(headBlock.type)) return null
+  return textRangeIncludesBlockType(blocks, tr, 'code') ? null : tr
 })
 
 const rangeFormat = computed<InlineMarkAttrs | null>(() => {
@@ -1564,6 +1672,7 @@ onBeforeUnmount(() => {
   <div
     ref="rootEl"
     class="block-root-list"
+    :class="{ 'is-selection-dragging': isSelectionDragging }"
     @mousedown="handleBlankAreaMousedown"
     @click="handleBlankAreaClick"
   >

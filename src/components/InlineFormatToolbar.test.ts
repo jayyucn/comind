@@ -40,6 +40,17 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+describe('InlineFormatToolbar — 悬浮菜单不参与正文选区', () => {
+  it('工具条根节点标记为选区忽略区（拖拽选字经过时不被一并选中）', () => {
+    const wrapper = mountToolbar(null)
+    const toolbar = document.querySelector('.inline-format-toolbar')
+    expect(toolbar).not.toBeNull()
+    expect(toolbar!.hasAttribute('data-text-selection-ignore')).toBe(true)
+    // CSS user-select:none 是主防线；标记属性供选区几何逻辑忽略该区域
+    wrapper.unmount()
+  })
+})
+
 describe('InlineFormatToolbar — 转为页面引用', () => {
   it('不传状态（跨 block）：按钮不渲染', () => {
     const wrapper = mountToolbar(null)

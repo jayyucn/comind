@@ -67,6 +67,7 @@ function makeEditor(opts: {
       selection: {
         from,
         to,
+        empty: from === to,
         head: from,
         $from: { parentOffset, parent: { content: { size: parentSize } } },
       },
@@ -89,6 +90,42 @@ describe('EnterAsBlockExtension — 派发侧', () => {
     const { editor, log } = makeEditor({ text: 'hello', from: 2 })
     shortcuts['Enter']({ editor })
     expect(log).toEqual([{ name: 'enter-as-block', detail: { type: 'split', pos: 2 } }])
+  })
+
+  it('空段落 `---` + Enter → enter-as-block { type: toDivider }（不发 split）', () => {
+    const { editor, log } = makeEditor({ text: '---' })
+    const ret = shortcuts['Enter']({ editor })
+    expect(ret).toBe(true)
+    expect(log).toEqual([{ name: 'enter-as-block', detail: { type: 'toDivider' } }])
+  })
+
+  it('空段落 `---` + Space → toDivider 且吞掉空格；其余内容 Space 放行', () => {
+    const divider = makeEditor({ text: '---' })
+    expect(shortcuts['Space']({ editor: divider.editor })).toBe(true)
+    expect(divider.log).toEqual([{ name: 'enter-as-block', detail: { type: 'toDivider' } }])
+
+    const plain = makeEditor({ text: '---x' })
+    expect(shortcuts['Space']({ editor: plain.editor })).toBe(false)
+    expect(plain.log).toEqual([])
+  })
+
+  it('Delete 在行尾 → 派发 cancelable 的 delete-next-block，由块侧决定是否接管', () => {
+    const { editor, dom } = makeEditor({ text: 'abc', parentOffset: 3, parentSize: 3, from: 3, to: 3 })
+    let received = false
+    dom.addEventListener('delete-next-block', (e) => {
+      received = true
+      e.preventDefault() // 模拟「下方紧邻分割线，块侧接管」
+    })
+    expect(shortcuts['Delete']({ editor })).toBe(true)
+    expect(received).toBe(true)
+  })
+
+  it('Delete 不在行尾 → 不派发（保持原生 no-op）', () => {
+    const { editor, dom } = makeEditor({ text: 'abc', parentOffset: 1, parentSize: 3, from: 1, to: 1 })
+    let received = false
+    dom.addEventListener('delete-next-block', () => { received = true })
+    shortcuts['Delete']({ editor })
+    expect(received).toBe(false)
   })
 
   it('Shift-Enter → setHardBreak（不 dispatch enter-as-block）', () => {

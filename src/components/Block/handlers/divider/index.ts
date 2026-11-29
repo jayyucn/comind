@@ -14,14 +14,9 @@ const dividerHandler: BlockTypeHandler = {
   // 无编辑态：editor/render 共用同一个组件（照 ADR-0037 image 块先例）
   editorComponent: DividerRender,
   renderComponent: DividerRender,
-  setupBlock() {
-    return {
-      // 点击不激活编辑器、不进块选区：纯装饰不承载焦点（设计树 #11）
-      onContentMousedown: () => true,
-      onContentClick: () => true,
-      onContentMouseup: () => true,
-    }
-  },
+  // 点击语义归 DividerRender 自身（块选区 / 边缘落光标），外壳默认的
+  // mousedown/click 链路对它不适用 —— 组件内 stopPropagation 即可，
+  // 不再用「钩子返回 true」把事件吞掉（那样连块选区也一起没了）。
 }
 
 register(dividerHandler)

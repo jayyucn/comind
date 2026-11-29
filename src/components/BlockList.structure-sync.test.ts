@@ -267,3 +267,39 @@ describe('BlockList 结构签名 watch（#118 D2）—— 内容写不得触发�
     expect(buildTreeCount()).toBe(baseline)
   })
 })
+
+describe('分割线拖拽守卫（需求 6.4）', () => {
+  function provided<T>(wrapper: VueWrapper, key: string): T {
+    const root = wrapper.element as HTMLElement & {
+      __vueParentComponent?: { provides?: Record<string, unknown> }
+    }
+    return root.__vueParentComponent?.provides?.[key] as T
+  }
+
+  test('拖到文档首块之前：拒绝并回弹，不落库', async () => {
+    const pageId = 'page-divider-drag-first'
+    const store = useBlockStore()
+    const pageStore = usePageStore()
+    const root = mkBlock(`${pageId}-root`, pageId, null, 0)
+    const a = mkBlock(`${pageId}-a`, pageId, root.id, 1000, 'alpha')
+    const divider: Block = {
+      ...mkBlock(`${pageId}-d`, pageId, root.id, 2000),
+      type: 'divider',
+    }
+    pageStore.pages = [pageRow(pageId, root.id)]
+    store.blocks = [root, a, divider]
+
+    const wrapper = await mountBlockList(pageId)
+    const onDragEnd = provided<(intent: unknown) => void>(wrapper, 'onDragEnd')
+    onDragEnd({
+      draggedId: divider.id,
+      target: { action: 'sort', toParentId: root.id, beforeId: a.id },
+    })
+    await nextTick()
+
+    // 树已回弹到 store 的既有顺序（首块仍是 a，分割线排在其后）
+    expect(renderedIds(wrapper)).toEqual([a.id, divider.id])
+    // store 的 pos 未被改写 —— 拒绝的拖拽不产生结构写
+    expect(store.getChildren(root.id).map(x => x.id)).toEqual([a.id, divider.id])
+  })
+})

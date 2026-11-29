@@ -182,6 +182,8 @@ function tableBlockText(block: Block): string {
  */
 function sliceBlockText(block: Block, from: number | null, to: number | null): string {
   if (block.type === 'table') return tableBlockText(block)
+  // 分割线没有可切分的文本：整块入选时保留块语义（三个短横线），不复制成空行
+  if (block.type === 'divider') return from === null && to === null ? '---' : ''
   const lo = from === null ? 0 : renderedOffsetToEncodedOffset(block.content, block.renderSegments, from)
   const hi = to === null
     ? block.content.length

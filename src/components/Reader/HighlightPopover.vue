@@ -45,6 +45,7 @@ onBeforeUnmount(() => {
     <div
       v-if="visible"
       class="highlight-popover"
+      data-text-selection-ignore
       :style="{ left: `${x}px`, top: `${y}px` }"
       role="dialog"
       aria-label="高亮操作"
@@ -81,6 +82,9 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-floating);
+  // 浮层不参与正文选区（拖拽选字经过时不能把按钮一起选进去）
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .popover-btn {

@@ -229,6 +229,16 @@ function openDetail() {
               :block-format="node.block.format"
               readonly
             />
+            <!-- 只读表面：分割线只画一条线，不挂点击/落点/选中（需求 7/9） -->
+            <div
+              v-else-if="node.block.type === 'divider'"
+              class="divider-render is-readonly"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="分隔线"
+            >
+              <span class="divider-line" />
+            </div>
             <BulletRender
               v-else
               :content="node.block.content"

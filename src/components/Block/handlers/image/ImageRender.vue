@@ -104,6 +104,8 @@ watch(
 
 // ── 选区 ──
 const isSelected = computed(() => selection?.isBlockSelected(props.blockId) ?? false)
+// 文本拖拽选区内：只给描边（不铺选区色带、不出缩放手柄），与块选中态的边框一致
+const isInTextRange = computed(() => selection?.isBlockInTextRange(props.blockId) ?? false)
 const pageId = computed(() => blockStore.getBlock(props.blockId)?.pageId ?? '')
 
 // ── 对齐 / 尺寸 ──
@@ -414,7 +416,7 @@ defineExpose({
 
     <div
       class="image-frame"
-      :class="{ selected: isSelected }"
+      :class="{ selected: isSelected, 'range-selected': isInTextRange }"
       @click.stop="onImageClick"
     >
       <!-- hover / 选中 工具栏：置于 frame 内，使其水平位置始终跟随图片（左/中/右对齐均居中于图片） -->
@@ -665,6 +667,12 @@ defineExpose({
 }
 
 .image-frame.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 跨块文本选区命中图片：只描边，不铺蓝底（选区色带由 selectionClientRects 跳过图片块） */
+.image-frame.range-selected {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

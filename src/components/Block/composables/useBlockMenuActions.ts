@@ -215,21 +215,34 @@ export function useBlockMenuActions(
     editorStore.deactivateBlock()
     await nextTick()
 
-    const hasChildren = blockStore.getChildren(block.id).length > 0
-    if (block.type === 'text' && block.content.trim() === '' && !hasChildren) {
-      await blockStore.updateBlockContent(block.id, '')
-      await blockStore.updateBlockType(block.id, 'divider')
+    // 同位置不连续两块：上下紧邻已是分割线时不再新增，直接选中那一条
+    const adjacent = [blockStore.findPreviousVisibleBlock(block.id), blockStore.findNextVisibleBlock(block.id)]
+      .find(b => b?.type === 'divider')
+    if (adjacent) {
+      editorStore.requestBlockSelection(adjacent.id)
       return
     }
 
+    const hasChildren = blockStore.getChildren(block.id).length > 0
+    // 结构约束：分割线不能是文档首块（见需求 3）
+    const isFirstBlock = blockStore.isFirstDocumentBlock(block.id)
     const isRoot = block.parentId === null || block.id === editorStore.blockModalBlockId
+
+    if (block.type === 'text' && block.content.trim() === '' && !hasChildren && !isRoot && !isFirstBlock) {
+      await blockStore.updateBlockContent(block.id, '')
+      await blockStore.updateBlockType(block.id, 'divider')
+      editorStore.requestBlockSelection(block.id)
+      return
+    }
+
     if (isRoot) {
-      await blockStore.createBlock({
+      const created = await blockStore.createBlock({
         pageId: block.pageId,
         parentId: block.id,
         content: '',
         type: 'divider',
       })
+      editorStore.requestBlockSelection(created.id)
       return
     }
 
@@ -242,6 +255,7 @@ export function useBlockMenuActions(
       false,
     )
     await blockStore.updateBlockType(created.id, 'divider')
+    editorStore.requestBlockSelection(created.id)
   }
 
   /**

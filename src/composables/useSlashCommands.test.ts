@@ -856,13 +856,17 @@ describe('useSlashCommands - /divider', () => {
     const updateBlockContent = vi.fn().mockResolvedValue(undefined)
     const updateBlockType = vi.fn().mockResolvedValue(undefined)
     const deactivateBlock = vi.fn()
+    const requestBlockSelection = vi.fn()
     vi.mocked(useBlockStore).mockReturnValue({
       getBlock: vi.fn(() => ({ id: 'b1', pageId: 'p1', parentId: 'parent', content: '' })),
       getChildren: vi.fn(() => []),
+      findPreviousVisibleBlock: vi.fn(() => ({ id: 'prev', type: 'text' })),
+      findNextVisibleBlock: vi.fn(() => undefined),
+      isFirstDocumentBlock: vi.fn(() => false),
       updateBlockContent,
       updateBlockType,
     } as any)
-    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock, blockModalBlockId: null } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock, requestBlockSelection, blockModalBlockId: null } as any)
 
     await (dividerCommand.action as any)({
       editor: makeEditor(''),
@@ -873,6 +877,37 @@ describe('useSlashCommands - /divider', () => {
     expect(updateBlockContent).toHaveBeenCalledWith('b1', '')
     expect(updateBlockType).toHaveBeenCalledWith('b1', 'divider')
     expect(deactivateBlock).toHaveBeenCalled()
+    // 插入后直接进入选中态（需求 4）
+    expect(requestBlockSelection).toHaveBeenCalledWith('b1')
+  })
+
+  it('上下紧邻已是分割线：不新增块，直接选中原分割线（验收 5）', async () => {
+    const insertAtPosition = vi.fn()
+    const updateBlockType = vi.fn()
+    const deactivateBlock = vi.fn()
+    const requestBlockSelection = vi.fn()
+    vi.mocked(useBlockStore).mockReturnValue({
+      getBlock: vi.fn(() => ({ id: 'b1', pageId: 'p1', parentId: 'parent', content: '' })),
+      getChildren: vi.fn(() => []),
+      findPreviousVisibleBlock: vi.fn(() => ({ id: 'd1', type: 'divider' })),
+      findNextVisibleBlock: vi.fn(() => undefined),
+      isFirstDocumentBlock: vi.fn(() => false),
+      insertAtPosition,
+      updateBlockType,
+      updateBlockContent: vi.fn(),
+    } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock, requestBlockSelection, blockModalBlockId: null } as any)
+
+    await (dividerCommand.action as any)({
+      editor: makeEditor(''),
+      range: { from: 1, to: 1 },
+      blockId: 'b1',
+    })
+
+    expect(insertAtPosition).not.toHaveBeenCalled()
+    expect(updateBlockType).not.toHaveBeenCalled()
+    expect(deactivateBlock).toHaveBeenCalled()
+    expect(requestBlockSelection).toHaveBeenCalledWith('d1')
   })
 
   it('非空块保留正文，在其后新建兄弟 divider', async () => {
@@ -882,11 +917,14 @@ describe('useSlashCommands - /divider', () => {
     vi.mocked(useBlockStore).mockReturnValue({
       getBlock: vi.fn(() => ({ id: 'b1', pageId: 'p1', parentId: 'parent', content: '正文' })),
       getChildren: vi.fn(() => []),
+      findPreviousVisibleBlock: vi.fn(() => ({ id: 'prev', type: 'text' })),
+      findNextVisibleBlock: vi.fn(() => undefined),
+      isFirstDocumentBlock: vi.fn(() => false),
       insertAtPosition,
       updateBlockType,
       updateBlockContent,
     } as any)
-    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock: vi.fn(), blockModalBlockId: null } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock: vi.fn(), requestBlockSelection: vi.fn(), blockModalBlockId: null } as any)
 
     await (dividerCommand.action as any)({
       editor: makeEditor('正文'),
@@ -904,12 +942,15 @@ describe('useSlashCommands - /divider', () => {
     vi.mocked(useBlockStore).mockReturnValue({
       getBlock: vi.fn(() => ({ id: 'root', pageId: 'p1', parentId: null, content: '正文' })),
       getChildren: vi.fn(() => []),
+      findPreviousVisibleBlock: vi.fn(() => undefined),
+      findNextVisibleBlock: vi.fn(() => undefined),
+      isFirstDocumentBlock: vi.fn(() => true),
       createBlock,
       insertAtPosition: vi.fn(),
       updateBlockType: vi.fn(),
       updateBlockContent: vi.fn().mockResolvedValue(undefined),
     } as any)
-    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock: vi.fn(), blockModalBlockId: null } as any)
+    vi.mocked(useEditorStore).mockReturnValue({ deactivateBlock: vi.fn(), requestBlockSelection: vi.fn(), blockModalBlockId: null } as any)
 
     await (dividerCommand.action as any)({
       editor: makeEditor('正文'),

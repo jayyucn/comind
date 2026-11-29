@@ -74,16 +74,25 @@ const SubtreeRenderer = defineComponent({
         h('div', { class: 'embed-block-row', style: indentStyle }, [
           h('span', { class: 'embed-block-bullet' }, [h('span', { class: 'bullet-dot' })]),
           h('div', { class: 'embed-block-content' }, [
-            h(handler.renderComponent, {
-              content: node.block.content,
-              blockFormat: node.block.format,
-              fieldValues: getBlockFieldValuesMap(node.block.id),
-              showPlaceholder: false,
-              readonly: true,
-              key: node.block.id,
-              onContentClick: handleContentClick,
-              onLanguageChange: handleLanguageChange
-            })
+            // 嵌入子树是只读表面：分割线只画线，不接点击/落点/选中（需求 7/9）
+            node.block.type === 'divider'
+              ? h('div', {
+                class: 'divider-render is-readonly',
+                role: 'separator',
+                'aria-orientation': 'horizontal',
+                'aria-label': '分隔线',
+                onClick: handleContentClick
+              }, [h('span', { class: 'divider-line' })])
+              : h(handler.renderComponent, {
+                content: node.block.content,
+                blockFormat: node.block.format,
+                fieldValues: getBlockFieldValuesMap(node.block.id),
+                showPlaceholder: false,
+                readonly: true,
+                key: node.block.id,
+                onContentClick: handleContentClick,
+                onLanguageChange: handleLanguageChange
+              })
           ])
         ]),
         ...children
