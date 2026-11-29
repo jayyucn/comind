@@ -1147,6 +1147,8 @@ function refreshBlockSelection() {
   const rects: SelectionRect[] = []
   for (const block of blocks) {
     if (!selection.isBlockSelected(block.id)) continue
+    // 图片块的选中态由 ImageRender 自身的描边表达，不再铺选区色带（与跨块文本选区一致）
+    if (block.type === 'image') continue
     // 子树由它的矩形整块覆盖（`.block` 盒含子树），逐块画只会叠出一层更深的色
     let parentId = block.parentId
     let nested = false
