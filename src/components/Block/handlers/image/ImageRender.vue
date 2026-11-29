@@ -670,13 +670,13 @@ defineExpose({
 
 .image-frame.selected {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 /* 跨块文本选区命中图片：只描边，不铺蓝底（选区色带由 selectionClientRects 跳过图片块） */
 .image-frame.range-selected {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 .image-empty {
