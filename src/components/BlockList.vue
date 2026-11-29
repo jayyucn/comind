@@ -33,7 +33,7 @@ import {
   renderedOffsetToEncodedOffset,
 } from '../services/render-text'
 import { blockOffsetFromPoint, mergeSelectionRects, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
-import { normalizeTextRange, planTextRangeLinkWrap } from '../services/text-range'
+import { normalizeTextRange, planTextRangeLinkWrap, textRangeIncludesBlockType } from '../services/text-range'
 import { fetchAndApplyChipMeta } from '../services/web-link-actions'
 import { useBlockStore } from '../stores/blocks'
 import { useEditorStore } from '../stores/editor'
@@ -1226,6 +1226,17 @@ function commonColorToken(
   return token
 }
 
+/**
+ * 代码块是 CodeMirror 纯文本，行内格式（粗斜体/颜色/链接）对它无意义。
+ * 选区只要触及 code 块，就不给通用文本浮条喂 range —— 浮条收起，但选区本身
+ * （高亮/复制/删除）照常，故不能改选区状态，只能在这里掐浮条的唯一信号。
+ */
+const formatToolbarRange = computed(() => {
+  const tr = selection.textRange.value
+  if (!tr) return null
+  return textRangeIncludesBlockType(blockStore.getBlocksByPage(props.pageId), tr, 'code') ? null : tr
+})
+
 const rangeFormat = computed<InlineMarkAttrs | null>(() => {
   const segments = rangeSegments.value
   if (segments.length === 0) return null
@@ -1613,7 +1624,7 @@ onBeforeUnmount(() => {
          定位复用与高亮同一份矩形；格式按块回写 block.format.inlineMarks。 -->
     <InlineFormatToolbar
       ref="toolbarRef"
-      :range="selection.textRange.value"
+      :range="formatToolbarRange"
       :range-rect="highlightRects[0] ?? null"
       :range-format="rangeFormat"
       :block-align="rangeAlign"

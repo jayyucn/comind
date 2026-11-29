@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { normalizeTextRange, snapTextRangeToUnits, textRangeToText } from './text-range'
+import { normalizeTextRange, snapTextRangeToUnits, textRangeIncludesBlockType, textRangeToText } from './text-range'
 import { useRelationshipTypes } from '../composables/useRelationshipTypes'
 import { cleanupRelationshipTypes } from '../../tests/core-client'
 import type { Block } from '../types/block'
@@ -339,5 +339,34 @@ describe('snapTextRangeToUnits', () => {
     )
     expect(snapped.anchor.offset).toBe(1)
     expect(snapped.head.offset).toBe(10) // 整 chip 入选
+  })
+})
+
+describe('textRangeIncludesBlockType', () => {
+  const bs = blocks([
+    { id: 'a', content: 'aaa' },
+    { id: 'code', content: 'const x = 1;', type: 'code' },
+    { id: 'c', content: 'ccc' },
+  ])
+
+  test('单块选区在代码块内 → true', () => {
+    expect(textRangeIncludesBlockType(bs, range(offset('code', 1), offset('code', 5)), 'code')).toBe(true)
+  })
+
+  test('跨块选区首尾都不是代码块但中间是 → true', () => {
+    expect(textRangeIncludesBlockType(bs, range(offset('a', 1), offset('c', 2)), 'code')).toBe(true)
+  })
+
+  test('端点落在代码块上 → true', () => {
+    expect(textRangeIncludesBlockType(bs, range(offset('a', 1), offset('code', 3)), 'code')).toBe(true)
+  })
+
+  test('选区不含代码块 → false', () => {
+    const onlyText = blocks([{ id: 'a', content: 'aaa' }, { id: 'c', content: 'ccc' }])
+    expect(textRangeIncludesBlockType(onlyText, range(offset('a', 1), offset('c', 2)), 'code')).toBe(false)
+  })
+
+  test('查其它类型时代码块不算命中', () => {
+    expect(textRangeIncludesBlockType(bs, range(offset('a', 1), offset('c', 2)), 'query')).toBe(false)
   })
 })

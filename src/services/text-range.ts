@@ -122,6 +122,19 @@ export function normalizeTextRange(blocks: Block[], range: TextRange): Normalize
 }
 
 /**
+ * 文本选区是否触及指定类型的块（首尾或中间任一块）。
+ *
+ * 代码块内是 CodeMirror 纯文本，行内格式（粗斜体/颜色/链接）对它无意义：
+ * 选区只要碰到 code 块，通用文本浮条就不该出现。选区本身照常保留
+ * （高亮/复制/删除），这里只回答「给不给浮条喂 range」这一个问题。
+ */
+export function textRangeIncludesBlockType(blocks: Block[], range: TextRange, type: Block['type']): boolean {
+  const byId = new Map(blocks.map(b => [b.id, b]))
+  const { start, end, middleBlockIds } = normalizeTextRange(blocks, range)
+  return [start.blockId, end.blockId, ...middleBlockIds].some(id => byId.get(id)?.type === type)
+}
+
+/**
  * 复制文本：首尾按 offset 切片 + 中间整块，块间 '\n' 连接。
  * 非文本块（image/code/heading 等）沿用其 content 的现有表示。
  *
