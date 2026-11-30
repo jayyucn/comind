@@ -442,10 +442,57 @@ export function mergeSelectionRects(rects: SelectionRect[], eps = 0.5): Selectio
   return out
 }
 
+/** 单个矩形四个角是否暴露：只有暴露角才给圆角（见 `exposedRectCorners`） */
+export interface RectCorners {
+  tl: boolean
+  tr: boolean
+  br: boolean
+  bl: boolean
+}
+
+/**
+ * 算出每个矩形哪几个角「暴露」——只有暴露角才该上圆角。
+ *
+ * 选区色带由若干视口矩形拼成：同一段里被换行切出来的行矩形彼此相切（左右缘常常不等宽，
+ * 末行短、首行短），`mergeSelectionRects` 只合并同缘的，剩下的仍相切。若给每个矩形都套
+ * 圆角，相切处会各挖掉一个弧，整段被切成「一节一节」；反过来只对没有邻接的角上圆角，
+ * 拼起来就是一条连续色带，只在整段外轮廓（以及真正断开的段端）出弧。
+ *
+ * 判据只看几何：两个方向都要**正向重叠**（> eps）才算邻接，斜对角相触不算。
+ * 半径由绘制层给（与块的描边圆角同一个 token）。
+ */
+export function exposedRectCorners(rects: SelectionRect[], eps = 0.5): RectCorners[] {
+  return rects.map((r) => {
+    const right = r.left + r.width
+    const bottom = r.top + r.height
+    let joinTop = false
+    let joinBottom = false
+    let joinLeft = false
+    let joinRight = false
+    for (const o of rects) {
+      if (o === r) continue
+      const oRight = o.left + o.width
+      const oBottom = o.top + o.height
+      const overlapX = Math.min(right, oRight) - Math.max(r.left, o.left) > eps
+      const overlapY = Math.min(bottom, oBottom) - Math.max(r.top, o.top) > eps
+      if (overlapX && Math.abs(oBottom - r.top) <= eps) joinTop = true
+      if (overlapX && Math.abs(r.top + r.height - o.top) <= eps) joinBottom = true
+      if (overlapY && Math.abs(oRight - r.left) <= eps) joinLeft = true
+      if (overlapY && Math.abs(right - o.left) <= eps) joinRight = true
+    }
+    return {
+      tl: !(joinTop || joinLeft),
+      tr: !(joinTop || joinRight),
+      br: !(joinBottom || joinRight),
+      bl: !(joinBottom || joinLeft),
+    }
+  })
+}
+
 /** 空白块行首窄条带的宽度（px）：示意「这一行也在选区内」，不铺满整行喧宾夺主 */
 const EMPTY_LINE_BAND_WIDTH = 8
 
-/** 块内容区是否有内嵌可见内容（图片 / 代码块 / 媒体）：这类块保留整行色带 */
+/** 块内容区是否有内嵌可见内容（图片 / 代码块 / 媒体）：这类块按内容区整块铺色带 */
 function hasEmbeddedContent(root: HTMLElement): boolean {
   return root.querySelector('img, .image-block, .cm-editor, video, canvas') !== null
 }
@@ -490,7 +537,9 @@ function textBandLeft(root: HTMLElement, boxLeft: number): number {
  *   padding 之后）——整行铺满会把「本来什么都没有的一行」画得像有内容，观感喧宾夺主。
  * - 分割线：铺整块色带，与点击选中（块选区）同观感。
  * - 图片块：不铺色带，选中态由 ImageRender 自身的描边表达。
- * - 代码块等有内嵌可见内容的块：保留整行色带（内容本身占据行宽）。
+ * - 代码块等有内嵌可见内容的块：内容区**整块**（内容本身占据行宽与整块高度）。
+ *   这条在 `firstTextNode` **之前**判，因为它们内部确实有文本节点（CodeMirror 的
+ *   `.cm-line`），交给 Range 路径会只染那几行代码、卡片留白处断成缺口。
  * 以上矩形都是终态，不参与行带归一化（否则全局行带高度会把窄条带撑成整块高）。
  * 都要求行盒非零：高度为 0 说明该块不可见（折叠子树被 display:none），
  * 此时不补矩形（画出来反而凭空高亮一块看不见的区域）。
@@ -513,6 +562,8 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
   // 遇到早于起点的终点不报错，而是把起点钳到终点，range 塌缩成零宽矩形（向上拖拽
   // 选不出来的根因，ADR-0035）。
   const reversed = anchorIdx > headIdx || (anchorIdx === headIdx && anchor.offset > head.offset)
+  /** 端点跨不同块：只有这种选区才把内嵌可见内容的块整体染色（同块内仍按字符精确高亮） */
+  const crossBlock = anchorIdx !== headIdx
   const start = reversed ? head : anchor
   const end = reversed ? anchor : head
 
@@ -536,13 +587,39 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
       }
       continue
     }
+    // 内嵌可见内容（代码块 / 媒体）：跨块选区里与块选区同口径，量**内容区整块**。
+    //
+    // 不能交给下面的 Range 路径：CodeMirror 的正文是可选中文本，`firstTextNode` 能命中
+    // `.cm-line`，于是高亮只染卡片里那几行代码 —— 卡片上下留白、header 处各留一段缺口，
+    // 横向也按行盒收窄，与 Ctrl+A×2 全选时的整块色带对不上（2026-11-30 用户截图）。
+    // 图片块除外：它的选中态由 ImageRender 自身描边表达，不铺色带。
+    //
+    // 仅限**跨块**（端点在两个不同块）：同块内选代码里的某段文字时仍走 Range，
+    // 否则整块染色会把「只选中了 6 个字符」显示成整块选中。
+    if (crossBlock && !isImageBlock(root) && hasEmbeddedContent(root)) {
+      const contentBox = root.getBoundingClientRect()
+      if (contentBox.width > 0 && contentBox.height > 0) {
+        perBlock.push({
+          root,
+          rects: [{
+            left: contentBox.left,
+            top: contentBox.top,
+            width: contentBox.width,
+            height: contentBox.height,
+          }],
+          final: true,
+        })
+      }
+      continue
+    }
+
     const first = firstTextNode(root)
     const last = lastTextNode(root)
     if (!first || !last) {
       // 无文本节点的块：操作侧照样整块带走（删除整删、复制留空行），视觉必须跟上。
       // - 分割线：铺整块色带（与点击选中时的块选区同观感）
       // - 图片块：选中态由 ImageRender 自身描边表达，不铺色带
-      // - 其他内嵌内容（代码块等）：整行色带
+      // - 其余（内嵌可见内容）已在上面按「内容区整块」处理过，走不到这里
       // - 空白块：行首窄条带（左缘对齐文字行带）
       // 这些矩形都是**终态**，不参与行带归一化：否则全局行带高度（图片块可达数百 px）
       // 会把窄条带撑成整块高，表现为「选区上方凭空多出一条竖直色带」。
@@ -562,14 +639,12 @@ export function selectionClientRects(anchor: BlockOffset, head: BlockOffset, sco
         } else if (!isImageBlock(root)) {
           perBlock.push({
             root,
-            rects: hasEmbeddedContent(root)
-              ? [{ left: box.left, top: box.top, width: box.width, height: box.height }]
-              : [{
-                  left: textBandLeft(root, box.left),
-                  top: box.top,
-                  width: EMPTY_LINE_BAND_WIDTH,
-                  height: box.height,
-                }],
+            rects: [{
+              left: textBandLeft(root, box.left),
+              top: box.top,
+              width: EMPTY_LINE_BAND_WIDTH,
+              height: box.height,
+            }],
             final: true,
           })
         }
@@ -670,8 +745,9 @@ function centeredLineBand(root: HTMLElement, box: DOMRect): SelectionRect[] {
  *   高度与文字行带一致；量不到时回退块盒
  * - 空白块 / 量不出行盒：内容区里居中一条行带（见 `centeredLineBand`）
  *
- * 返回的是**墨迹**矩形（左缘 = 行内文字起点）；横向撑到整行（入口格左缘 → 块右缘）
- * 属绘制口径，由 BlockList 负责。
+ * 返回的是**墨迹**矩形（左缘 = 行内文字起点）；横向一律铺满本块正文列
+ * （`.block-content` 的左右缘，由 BlockList 负责）—— 按墨迹取会让有字块与空白块的
+ * 色带左缘差 4px（`.block-text` 的内边距）。
  */
 export function blockInkRects(blockEl: HTMLElement): SelectionRect[] {
   const root = contentRoot(blockEl)

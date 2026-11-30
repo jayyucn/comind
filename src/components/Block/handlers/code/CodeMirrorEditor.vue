@@ -906,7 +906,10 @@ defineExpose({ syncContent, focus, focusRange, getText, markSaved, getEditor })
 
 /* 行号（num）区域：两个主题统一用 --bg-base（githubTheme 的 .cm-gutters 只在浅色生效，oneDark 自带背景需覆盖） */
 .code-editor-body :deep(.cm-gutters) {
-  background-color: var(--bg-base);
+  background-color:  var(--bg-base); 
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .code-editor-body :deep(.cm-activeLineGutter) {

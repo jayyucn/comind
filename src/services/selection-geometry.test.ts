@@ -18,7 +18,7 @@
  * 内容为空时渲染成 `<span></span>`（无文本节点，与真机一致）。
  */
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { atomicUnitSpans, blockInkRects, blockOffsetFromPoint, caretBlockOffsetFromDomSelection, collapsedRangeAtBlockOffset, mergeSelectionRects, selectionClientRects, type SelectionRect } from './selection-geometry'
+import { atomicUnitSpans, blockInkRects, blockOffsetFromPoint, caretBlockOffsetFromDomSelection, collapsedRangeAtBlockOffset, exposedRectCorners, mergeSelectionRects, selectionClientRects, type SelectionRect } from './selection-geometry'
 import type { BlockOffset } from './text-range'
 
 /** 构造一页（数组下标 = 文档序），空串模拟空行 */
@@ -174,13 +174,32 @@ describe('selectionClientRects - 无文本节点的块（空行 / 图片块）�
     expect(selectionClientRects(at(0, 0), at(0, 0))).toEqual([])
   })
 
-  test('代码块等其他内嵌内容块：仍保留整行色带', () => {
+  test('跨块拖拽过代码块：内容区整块，与 Ctrl+A×2 的块选区同口径（不被 CM 行文本切成几行）', () => {
+    // 真机形态：CodeMirror 正文是文本节点，旧实现走 Range 逐行路径，只染中卡片里的
+    // 几行代码 —— 卡片留白与 header 处各留缺口（2026-11-30 用户截图）。
     document.body.innerHTML =
-      '<div class="block-root-list"><div data-block-id="b0" data-i="0"><div class="block-content">' +
-      '<div class="cm-editor"></div></div></div></div>'
-    expect(selectionClientRects(at(0, 0), at(0, 0))).toEqual([
-      { left: 100, top: 0, width: 500, height: 24 },
+      '<div class="block-root-list">' +
+      '<div data-block-id="b0" data-i="0"><div class="block-content"><div class="block-text"><span>abc</span></div></div></div>' +
+      '<div data-block-id="b1" data-i="1" data-h="134"><div class="block-content">' +
+      '<div class="code-editor-wrapper">' +
+      '<header class="code-header" data-text-selection-ignore><button><span>代码块</span></button></header>' +
+      '<div class="code-editor-body"><div class="cm-editor"><div class="cm-content">' +
+      '<div class="cm-line">const a = 1</div><div class="cm-line">let b = 2</div>' +
+      '</div></div></div></div></div></div></div></div>'
+    expect(selectionClientRects(at(0, 1), at(1, 0))).toEqual([
+      { left: 2, top: 0, width: 10, height: 10 },
+      { left: 100, top: 1, width: 500, height: 134 },
     ])
+  })
+
+  test('同块内选代码里的某段：仍按字符精确高亮，不整块染色', () => {
+    // 端点在同一代码块时整块铺色会把「只选中 6 个字符」显示成整块选中
+    document.body.innerHTML =
+      '<div class="block-root-list"><div data-block-id="b0" data-i="0" data-h="134"><div class="block-content">' +
+      '<div class="code-editor-wrapper"><div class="code-editor-body"><div class="cm-editor">' +
+      '<div class="cm-content"><div class="cm-line">const a = 1</div></div></div></div></div>' +
+      '</div></div></div></div>'
+    expect(painted(selectionClientRects(at(0, 3), at(0, 9)))).toEqual([[0, 6]])
   })
 
   test('分割线：铺整块色带（与点击选中的块选区同观感），且不被相邻图片块的高度撑爆', () => {
@@ -582,6 +601,48 @@ describe('mergeSelectionRects - 压成单层（DPR≠1 的缝 / 叠）', () => {
   test('乱序输入按 top 排序后合并', () => {
     expect(mergeSelectionRects([r(10, 30, 100, 30), r(10, 0, 100, 30)]))
       .toEqual([r(10, 0, 100, 60)])
+  })
+})
+
+describe('exposedRectCorners - 色带圆角只给暴露角（段内保持直角，不切成节）', () => {
+  const r = (left: number, top: number, width: number, height: number): SelectionRect => ({ left, top, width, height })
+  const all = { tl: true, tr: true, br: true, bl: true }
+
+  test('孤立矩形：四角全暴露', () => {
+    expect(exposedRectCorners([r(10, 0, 100, 24)])).toEqual([all])
+  })
+
+  test('上下相切的同宽段：上条只圆上两角、下条只圆下两角（拼起来是一条）', () => {
+    expect(exposedRectCorners([r(10, 0, 100, 24), r(10, 24, 100, 24)])).toEqual([
+      { tl: true, tr: true, br: false, bl: false },
+      { tl: false, tr: false, br: true, bl: true },
+    ])
+  })
+
+  test('末行更短（换行段落）：短行上边与上条相接 → 上两角直角，下两角圆', () => {
+    expect(exposedRectCorners([r(10, 0, 100, 24), r(10, 24, 40, 24)])).toEqual([
+      { tl: true, tr: true, br: false, bl: false },
+      { tl: false, tr: false, br: true, bl: true },
+    ])
+  })
+
+  test('块间留缝（未相切）：各自四角全圆，与块描边一致', () => {
+    expect(exposedRectCorners([r(10, 0, 100, 24), r(10, 30, 100, 24)])).toEqual([all, all])
+  })
+
+  test('左右并排且纵向重叠：内侧两角是直角', () => {
+    expect(exposedRectCorners([r(10, 0, 50, 24), r(60, 0, 50, 24)])).toEqual([
+      { tl: true, tr: false, br: false, bl: true },
+      { tl: false, tr: true, br: true, bl: false },
+    ])
+  })
+
+  test('斜对角相触不算邻接（两角都圆）', () => {
+    expect(exposedRectCorners([r(10, 0, 50, 24), r(60, 24, 50, 24)])).toEqual([all, all])
+  })
+
+  test('空输入返回空数组', () => {
+    expect(exposedRectCorners([])).toEqual([])
   })
 })
 

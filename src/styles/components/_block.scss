@@ -460,7 +460,9 @@ $callout-tones: (
 
     padding-left: 6px;
     border-left: 2px solid var(--callout-tone);
-    border-radius: 0 $radius-sm $radius-sm 0;
+    // 四角与其它带描边的块（代码块 / 表格 / 图片 / 链接卡）同一个圆角 token：
+    // 左侧 2px 色条随圆弧收进去，块在整页里不再是唯一一个方角的「卡片」。
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--callout-tone) var(--callout-alpha), transparent);
   }
 }
@@ -1018,6 +1020,16 @@ $callout-tones: (
 // 自成层叠上下文，放低了会横着一条不着色的表带），但不能染到 chrome（bullet/chevron
 // = $z-sticky + 2、表格行列条、拖拽柄、文本选区矩形）。见 BlockList 的
 // `.block-selection-rect`。
+
+// 代码块自带卡片底色（`.code-editor-body` 与行号槽都铺 `--bg-base`）：半透明色带叠在
+// 卡片底上，蓝色会比普通块亮一档、也更偏蓝 —— 而普通块是「一层色带叠页面底」。
+// 选中时把卡片底压掉，回到单层口径（ADR-0065）；边框、圆角、行号宽度都不变。
+// 选择器带上 `.block-row` 是为压过组件内 `.code-editor-body[data-v-*] :deep(.cm-gutters)`
+// 的权重（scoped 样式在全局样式之后注入）。
+.block.cb-selected .block-row .code-editor-body,
+.block.cb-selected .block-row .code-editor-body .cm-gutters {
+  background: transparent;
+}
 
 // ===== 状态：已完成 / 已取消 =====
 
