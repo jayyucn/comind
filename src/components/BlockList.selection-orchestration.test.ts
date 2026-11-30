@@ -1097,6 +1097,8 @@ describe('块选区覆盖层几何', () => {
       // 末尾空块（产品不变量）没有钉矩形 → jsdom 返回全 0，会被 width>0 门过滤掉
       selection.selectAll(pageId)
       await flushAsync()
+      // 覆盖层重算统一走 rAF 调度：等一帧再断言
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 
       const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(1)

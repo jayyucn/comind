@@ -165,3 +165,129 @@ test('文本拖选（跨多行块）：行带压成单层后无 1px 缝 / 叠线
 
   await scanRects(page, '.text-selection-rect')
 })
+
+/** 120×60 不透明 PNG：用固定字节避免测试夹具文件与 git LFS 依赖 */
+const TEST_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAYAAACtrX6oAAAAlUlEQVR4Ae3BARGAMADEsO51IWIScQo+ek3Oc9+PaI2ojaiNqI2ojaiNqI2ojaiNqI2ojaiNqI2ojaiNqI2ojaiNqI2ojaj9TYkCo5/DbF0AAAAASUVORK5CYII='
+
+async function buildWithImage(page: Page) {
+  await page.locator('.block').first().click()
+  await page.waitForTimeout(300)
+  const line = async (text: string) => {
+    await page.keyboard.type(text, { delay: 6 })
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(80)
+  }
+  await line('上方一')
+  await line('上方二')
+
+  // 用内存 File 顶掉原生文件对话框：本用例只关心图片尺寸变化，不测文件选择器。
+  // （Playwright 的 filechooser 事件在浮层重叠时会偶发漏接，stub 掉更稳。）
+  await page.evaluate((base64: string) => {
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+    const original = HTMLInputElement.prototype.click
+    HTMLInputElement.prototype.click = function () {
+      if (this.type === 'file' && this.accept === 'image/*') {
+        const dt = new DataTransfer()
+        dt.items.add(new File([bytes], 'selection-seam.png', { type: 'image/png' }))
+        Object.defineProperty(this, 'files', { value: dt.files, configurable: true })
+        this.dispatchEvent(new Event('change'))
+        return
+      }
+      return original.call(this)
+    }
+  }, TEST_PNG_BASE64)
+
+  // 在空块上用 /image 建图片块：回车触发命令，避免浮层重叠导致点击被吞
+  await page.keyboard.type('/image', { delay: 20 })
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.image-block')).toBeVisible()
+  await page.waitForTimeout(300)
+
+  // 图片块的通用菜单「下方插入」补出文本块，做色带跟随断言
+  const imageBlock = page.locator('.block:has(.image-block)').first()
+  await imageBlock.locator('.image-block').hover()
+  await imageBlock.locator('.block-entry-icon').click()
+  await expect(page.locator('.block-entry-menu')).toBeVisible()
+  await page.locator('[data-block-menu-item="insert-below"]').click()
+  await page.waitForTimeout(400)
+  await line('下方一')
+  await page.keyboard.type('下方二')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+}
+
+/** 逐块量 .block-content 的左右缘 + Range 行带，断言色带贴着当前 DOM 位置 */
+async function expectBandsFollowBlocks(page: Page, phase: string) {
+  const { expected, overlay } = await page.evaluate(() => {
+    interface Rect { left: number; top: number; width: number; height: number }
+    const blocks = Array.from(document.querySelectorAll('.block.cb-selected'))
+    const overlay = Array.from(document.querySelectorAll('.block-selection-rect')).map(el => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top, width: r.width, height: r.height }
+    })
+    const expected: Rect[] = []
+    for (const el of blocks) {
+      if (!(el instanceof HTMLElement) || el.querySelector('.image-block')) continue
+      const content = el.querySelector<HTMLElement>(':scope > .block-row .block-content')
+      const textHost = el.querySelector<HTMLElement>('.block-text')
+      if (!content || !textHost) continue
+      const range = document.createRange()
+      range.selectNodeContents(textHost)
+      const lines = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0)
+      if (!lines.length) continue
+      const col = content.getBoundingClientRect()
+      const height = Math.max(...lines.map(r => r.height))
+      for (const line of lines) {
+        expected.push({ left: col.left, top: line.top, width: col.width, height })
+      }
+    }
+    return { expected, overlay }
+  })
+  expect(expected.length, `${phase}: 至少要有两个被选中的文本块`).toBeGreaterThan(1)
+  for (const want of expected) {
+    const hit = overlay.some(got =>
+      Math.abs(got.left - want.left) <= 1 &&
+      Math.abs(got.top - want.top) <= 1 &&
+      Math.abs(got.width - want.width) <= 1 &&
+      Math.abs(got.height - want.height) <= 1,
+    )
+    expect(hit, `${phase}: 色带未贴住 block（期望 ${JSON.stringify(want)}，实际 ${JSON.stringify(overlay)}）`).toBe(true)
+  }
+}
+
+test('图片缩放跟手：块选区色带随 ResizeObserver 重算', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'dpr125', '只在 DPR 1.25 project 跑')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/')
+  await page.waitForLoadState('networkidle')
+  await page.waitForTimeout(600)
+  await buildWithImage(page)
+
+  // 先把焦点交回 BlockList 上下文：菜单/浮层残留焦点会让 Ctrl+Shift+A 被判为外部
+  await page.locator('.block-text').first().click()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Control+Shift+A')
+  await page.waitForTimeout(300)
+  expect(await page.locator('.block.cb-selected').count()).toBeGreaterThan(2)
+  await expectBandsFollowBlocks(page, '缩放前')
+
+  const handle = page.locator('.image-block .resize-handle.se')
+  await expect(handle).toBeVisible()
+  const h = await handle.boundingBox()
+  if (!h) throw new Error('量不到图片缩放手柄')
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2 + 120, h.y + h.height / 2 + 60, { steps: 8 })
+
+  // RO 回调 → rAF 调度 → 重绘；等两帧让断言读到最终几何
+  await page.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
+  await expectBandsFollowBlocks(page, '拖拽中')
+
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  await expectBandsFollowBlocks(page, '松手后')
+})

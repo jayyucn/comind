@@ -42,6 +42,7 @@ import type { Block, TreeNode } from '../types/block'
 import { type BlockAlign,blockAlignOf } from '../utils/block-align'
 import { sortByDocumentOrderIds } from '../utils/block-helpers'
 import { isDividerPayload } from '../utils/divider'
+import { createFrameScheduler } from '../utils/frame-scheduler'
 import { linkTitleRejectionHint } from '../utils/inline-link'
 import {
   clearInlineMarkRange,
@@ -1171,10 +1172,16 @@ function refreshBlockSelection() {
   blockSelectionRects.value = mergeSelectionRects(rects)
 }
 
+// 覆盖层几何测量较重；同一帧内的多次触发（选中集合、滚动、布局、RO）合并成一次。
+const blockSelectionRefresh = createFrameScheduler(refreshBlockSelection)
+function scheduleBlockSelectionRefresh() {
+  blockSelectionRefresh.schedule()
+}
+
 function handleViewportChange() {
   refreshTextHighlight()
   refreshFlashRects()
-  refreshBlockSelection()
+  scheduleBlockSelectionRefresh()
 }
 
 /**
@@ -1245,7 +1252,26 @@ const blockSelectionSignature = computed(() => {
   }
   return ids.join(',')
 })
-watch(blockSelectionSignature, () => refreshBlockSelection(), { flush: 'post' })
+// 只观察选中块：图片块虽然不铺色带，但它的高度变化会推动后续块，必须一并观察。
+let blockSelectionObserver: ResizeObserver | null = null
+function syncBlockSelectionObserver() {
+  blockSelectionObserver?.disconnect()
+  blockSelectionObserver = null
+  const root = rootEl.value
+  if (!root || typeof ResizeObserver === 'undefined') return
+  const targets = blockStore.getBlocksByPage(props.pageId)
+    .filter(block => selection.isBlockSelected(block.id))
+    .map(block => root.querySelector<HTMLElement>(`.block[data-block-id="${block.id}"] > .block-row`))
+    .filter((el): el is HTMLElement => !!el)
+  if (!targets.length) return
+  blockSelectionObserver = new ResizeObserver(scheduleBlockSelectionRefresh)
+  for (const el of targets) blockSelectionObserver.observe(el)
+}
+
+watch(blockSelectionSignature, () => {
+  syncBlockSelectionObserver()
+  scheduleBlockSelectionRefresh()
+}, { flush: 'post' })
 
 // ── 跨块文本选区工具条（ADR-0035 D4 的配套能力）──
 // 内容区拖拽超过阈值后编辑器已失活，TipTap 的工具条无从出现；这里按选区覆盖的
@@ -1654,7 +1680,8 @@ onMounted(() => {
   // 折叠侧栏只改内容容器宽度，不派发 resize：不订阅就是「高亮整段留在旧坐标」（见 layout-change.ts）
   offLayoutChange = onLayoutChange(handleViewportChange)
   // 重挂载（切 tab / 切 pane）后选中集合可能没变，签名 watcher 不会触发，这里补一记
-  nextTick(refreshBlockSelection)
+  syncBlockSelectionObserver()
+  nextTick(scheduleBlockSelectionRefresh)
 })
 
 onBeforeUnmount(() => {
@@ -1671,6 +1698,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', handleViewportChange)
   offLayoutChange?.()
   offLayoutChange = null
+  blockSelectionRefresh.cancel()
+  blockSelectionObserver?.disconnect()
+  blockSelectionObserver = null
 })
 </script>
 
