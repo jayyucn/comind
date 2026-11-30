@@ -1056,10 +1056,11 @@ describe('BlockList 编排豁免门（#92）', () => {
 // ── 块选区覆盖层几何（ADR-0065）──────────────────────────────────────
 //
 // 覆盖层的矩形由 BlockList 量 DOM 得出（jsdom 无布局，这里给被测元素钉死矩形）。
-// 锁两条不变量：
+// 锁三条不变量：
 // 1. 纵向只取**文字行带**（与文本选区同一种细色带），不铺整块高度。
-// 2. 横向从**文字墨迹左缘**起（与 `.text-selection-rect` 同起点），右界到块盒右缘；
-//    左侧入口格（悬在 `.block` 盒外的 `.block-bullet`）不染色。
+// 2. 横向统一铺**本块正文列**（`.block-content` 左右缘）：左缘不取文字墨迹
+//    （有字块比空白块/代码块偏右 4px），右缘不取 `.block` 盒（多出 10px 留白）。
+// 3. 色带圆角与块描边同半径（`--radius-sm`），只给暴露角。
 describe('块选区覆盖层几何', () => {
   function rectOf(left: number, top: number, width: number, height: number): DOMRect {
     return {
@@ -1070,7 +1071,7 @@ describe('块选区覆盖层几何', () => {
     } as DOMRect
   }
 
-  test('纵向只取文字行带、横向从文字左缘起（不染入口格）', async () => {
+  test('纵向只取文字行带，横向铺满正文列（左右缘与描边块一致）', async () => {
     const store = useBlockStore()
     const pageId = 'page-block-mask'
 
@@ -1082,11 +1083,18 @@ describe('块选区覆盖层几何', () => {
     const el = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${a.id}"]`)
     expect(el).toBeTruthy()
 
-    // 行带模型：块盒 594..1266（宽 672，高 30）；文字行盒 600..900、103..127（高 24）
-    // —— 块盒比行盒高出的 6px 留白、以及块盒左缘到文字之间的 6px 缩进都不上色
+    // 行带模型：块盒 594..1266（宽 672，高 30）；正文列 594..1256（宽 662）；
+    // 文字行盒 600..900、103..127（高 24，`.block-text` 有 4px 内边距）
+    // —— 纵向的 6px 留白不上色；横向左缘取正文列 594（不是墨迹 600），右缘 1256（不是块盒 1266）
     Object.defineProperty(el!, 'getBoundingClientRect', {
       configurable: true,
       value: () => rectOf(594, 100, 672, 30),
+    })
+    const content = el!.querySelector<HTMLElement>(':scope > .block-row .block-content')
+    expect(content).toBeTruthy()
+    Object.defineProperty(content!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rectOf(594, 100, 662, 30),
     })
     // jsdom 未实现 Range.getClientRects：注入「文字行盒」，块内行矩形即高 24 那一条
     const realGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
@@ -1104,13 +1112,15 @@ describe('块选区覆盖层几何', () => {
 
       const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(1)
-      // 左缘 = 文字行盒左缘 600（不是块盒 594，也不是入口格 530）
-      expect(masks[0].style.left).toBe('600px')
-      // 宽度 = 块盒右缘 1266 - 文字左缘 600
-      expect(masks[0].style.width).toBe('666px')
+      // 左缘 = 正文列左缘 594（不是墨迹 600，也不是入口格 530）
+      expect(masks[0].style.left).toBe('594px')
+      // 宽度 = 正文列宽 662（右缘 1256，不是块盒右缘 1266）
+      expect(masks[0].style.width).toBe('662px')
       // 高度 = 文字行盒 24（不是块盒 30）：整块量法会把行间留白一并染上
       expect(masks[0].style.top).toBe('103px')
       expect(masks[0].style.height).toBe('24px')
+      // 孤立段：四角全暴露 → 四角同半径，与块描边同一个 token
+      expect(masks[0].style.borderRadius).toBe('var(--radius-sm) var(--radius-sm) var(--radius-sm) var(--radius-sm)')
     } finally {
       if (realGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', realGetClientRects)
       else delete (Range.prototype as { getClientRects?: unknown }).getClientRects

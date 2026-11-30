@@ -679,6 +679,19 @@ describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', 
     expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 24 }])
   })
 
+  // 卡片类块（embed / 网页链接 / 查询）同样是「内嵌可见内容」：卡片留白不属于任何文字行盒，
+  // 只染字行会在卡片中间掏出缺口（与代码块同一类观感 bug）。用 data-h 造高卡片验证是整块。
+  test.each([
+    ['嵌入卡片', '<div class="embed-card"><div class="embed-header"><span>标题</span></div></div>'],
+    ['网页链接卡', '<div class="web-link"><span class="wl-title-text">标题</span></div>'],
+    ['查询块', '<div class="query-block"><span>标题</span></div>'],
+  ])('%s：内容区整块铺色，不按文字行切成一条', (_name, html) => {
+    document.body.innerHTML =
+      `<div class="block-root-list"><div data-block-id="b0" data-i="0" data-h="120"><div class="block-content">${html}</div></div></div>`
+    const el = document.querySelector<HTMLElement>('[data-block-id="b0"]')!
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 120 }])
+  })
+
   test('图片块：不铺色带（选中态由 ImageRender 描边表达）', () => {
     const el = blockEl('<div class="image-block"><img src="a.png"></div>')
     expect(blockInkRects(el)).toEqual([])

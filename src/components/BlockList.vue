@@ -32,7 +32,7 @@ import {
   NON_PLAIN_UNIT_LABEL,
   renderedOffsetToEncodedOffset,
 } from '../services/render-text'
-import { blockInkRects, blockOffsetFromPoint, mergeSelectionRects, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
+import { blockInkRects, blockOffsetFromPoint, exposedRectCorners, mergeSelectionRects, type RectCorners, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
 import { normalizeTextRange, planTextRangeLinkWrap, textRangeIncludesBlockType } from '../services/text-range'
 import { fetchAndApplyChipMeta } from '../services/web-link-actions'
 import { useBlockStore } from '../stores/blocks'
@@ -1136,6 +1136,27 @@ function refreshTextHighlight() {
  */
 const highlightPaintRects = computed(() => mergeSelectionRects(highlightRects.value))
 
+/**
+ * 暴露角 → CSS `border-radius` 四值。
+ *
+ * 半径与块描边同一个 token（`--radius-sm`）：色带与块卡片的外轮廓因此同心。
+ * 非暴露角给 0 —— 见 `exposedRectCorners`：相切的行矩形之间不能出弧，否则整段
+ * 被切成「一节一节」。
+ */
+function cornerRadiusOf(corners: RectCorners | undefined): string | undefined {
+  if (!corners) return undefined
+  return [corners.tl, corners.tr, corners.br, corners.bl]
+    .map((exposed) => (exposed ? 'var(--radius-sm)' : '0'))
+    .join(' ')
+}
+
+/** 文本选区：合并后的段 + 逐角圆角标记 */
+const textSelectionPaint = computed(() => {
+  const rects = highlightPaintRects.value
+  const corners = exposedRectCorners(rects)
+  return rects.map((rect, i) => ({ ...rect, borderRadius: cornerRadiusOf(corners[i]) }))
+})
+
 // ── 块选区覆盖层（ADR-0065）：替代 `.block.cb-selected::after` 的逐块遮罩 ──
 // 逐块遮罩是「一块一层半透明」，相邻块相切处同样会因分数设备像素漏缝或叠色；
 // 这里把每个选中块的**行带**量成视口矩形，按连续段合并成单层再画。
@@ -1163,18 +1184,26 @@ function refreshBlockSelection() {
     if (box.bottom < 0 || box.top > window.innerHeight) continue
     // 纵向只取行带（ADR-0065 D3 勘误）：与文本选区同一种细色带，不铺整块高度 ——
     // 整块量法会把子树全高、行间留白一并染上，Ctrl+A×2 时整页被实心色填满。
-    // 横向左缘用**行带自己的左缘**（= 文字墨迹起点，与 `.text-selection-rect` 同起点），
-    // 不把左侧入口格（`.block-bullet`，悬在 `.block` 盒外）染上、也不从 `.block` 盒左缘
-    // 起（那里比文字还靠左几像素，色带会拖到正文前方的空白里）；右界到块盒右缘。
+    // 横向一律铺**本块正文列**（`.block-content` 的左右缘）：左缘不取行带墨迹
+    // （`.block-text` 有 4px 内边距，有字块会比空白块/代码块偏右 4px），右缘不取
+    // `.block` 盒（比正文列多出 10px 的滚动条留白）。嵌套子块取其自身正文列，天然带缩进。
+    const col = el.querySelector<HTMLElement>(':scope > .block-row .block-content')
+    const colBox = col?.getBoundingClientRect()
+    if (!colBox || !(colBox.width > 0)) continue
     for (const ink of blockInkRects(el)) {
       if (!(ink.height > 0)) continue
-      const width = box.right - ink.left
-      if (!(width > 0)) continue
-      rects.push({ left: ink.left, top: ink.top, width, height: ink.height })
+      rects.push({ left: colBox.left, top: ink.top, width: colBox.width, height: ink.height })
     }
   }
   blockSelectionRects.value = mergeSelectionRects(rects)
 }
+
+/** 块选区：合并后的段 + 逐角圆角标记（与块描边同半径） */
+const blockSelectionPaint = computed(() => {
+  const rects = blockSelectionRects.value
+  const corners = exposedRectCorners(rects)
+  return rects.map((rect, i) => ({ ...rect, borderRadius: cornerRadiusOf(corners[i]) }))
+})
 
 // 覆盖层几何测量较重；同一帧内的多次触发（选中集合、滚动、布局、RO）合并成一次。
 const blockSelectionRefresh = createFrameScheduler(refreshBlockSelection)
@@ -1751,21 +1780,20 @@ onBeforeUnmount(() => {
          Teleport 到 body 同样是为了躲开 transform 祖先对 fixed 的困束（ADR-0032 铁律 2）。 -->
     <Teleport to="body">
       <div
-        v-for="(rect, i) in blockSelectionRects"
+        v-for="(rect, i) in blockSelectionPaint"
         :key="`block-sel-${i}`"
         class="block-selection-rect"
-        :style="{ top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px` }"
+        :style="{ top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px`, borderRadius: rect.borderRadius }"
       />
     </Teleport>
 
     <!-- 文本选区覆盖层高亮（ADR-0035 D4）：Teleport 到 body，避免 transform 祖先困住 fixed 定位（ADR-0032 铁律 2） -->
     <Teleport to="body">
       <div
-        v-for="(rect, i) in highlightPaintRects"
+        v-for="(rect, i) in textSelectionPaint"
         :key="i"
         class="text-selection-rect"
-        :class="{ 'is-first': i === 0, 'is-last': i === highlightPaintRects.length - 1 }"
-        :style="{ top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px` }"
+        :style="{ top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px`, borderRadius: rect.borderRadius }"
       />
     </Teleport>
 
@@ -1829,25 +1857,14 @@ onBeforeUnmount(() => {
 }
 
 /* 文本选区覆盖层高亮：position:fixed + 视口矩形，pointer-events 穿透。
-   圆角只在多行选区的「两端」：首矩形左侧、末矩形右侧，中间矩形直角——
-   避免每段四角圆角把连续选区切成一节一节的外观；单矩形时 is-first 与
-   is-last 同时命中，四角圆角与旧观感一致。 */
+   圆角由绘制层按「暴露角」逐矩形写进 inline border-radius（见 `cornerRadiusOf`）：
+   相切的行矩形之间保持直角，弧只出现在整段外轮廓上。 */
 .text-selection-rect {
   position: fixed;
   pointer-events: none;
   background: var(--selection-bg);
   z-index: var(--z-sticky);
 }
-
-// .text-selection-rect.is-first {
-//   border-top-left-radius: var(--radius-xs);
-//   border-bottom-left-radius: var(--radius-xs);
-// }
-
-// .text-selection-rect.is-last {
-//   border-top-right-radius: var(--radius-xs);
-//   border-bottom-right-radius: var(--radius-xs);
-// }
 
 /* 撤销 / 重做落点的闪烁矩形：与文本选区同色（同为「这段内容」的提示），一次淡出后由
    useRestoreFlash 的计时器清空矩形列表；时长由模板 inline style 从 UNDO_FLASH_MS
@@ -1856,7 +1873,7 @@ onBeforeUnmount(() => {
   position: fixed;
   pointer-events: none;
   background: var(--selection-bg);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   z-index: var(--z-sticky);
   animation: restore-flash-fade ease-out forwards;
 }

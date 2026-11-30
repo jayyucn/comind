@@ -492,9 +492,33 @@ export function exposedRectCorners(rects: SelectionRect[], eps = 0.5): RectCorne
 /** 空白块行首窄条带的宽度（px）：示意「这一行也在选区内」，不铺满整行喧宾夺主 */
 const EMPTY_LINE_BAND_WIDTH = 8
 
-/** 块内容区是否有内嵌可见内容（图片 / 代码块 / 媒体）：这类块按内容区整块铺色带 */
+/**
+ * 「内嵌可见内容」的块级容器：卡片本身占满行宽，逐行量文字没有意义 ——
+ * 卡片留白、缩略图、工具栏都不属于任何文字行盒，只染字行会在卡片中间掏出缺口。
+ *
+ * 判据以**渲染结果**为准，不看 `block.type`：
+ * - `.cm-editor` 代码块、`img/.image-block` 图片、`video/canvas` 媒体
+ * - `.embed-card` 嵌入卡片、`.web-link` 网页链接卡、`.query-block` 查询块（内部是 TableView，
+ *   不带表格的 `data-text-atomic`）、`.table-scroll` 表格滚动容器
+ *
+ * 列表里所有容器都是**块级卡片**：即使 web-link 退化成行内 chip，整块口径与行带同高，
+ * 不会撑出色块。
+ */
+const EMBEDDED_CONTENT_SELECTOR = [
+  'img',
+  '.image-block',
+  '.cm-editor',
+  'video',
+  'canvas',
+  '.embed-card',
+  '.web-link',
+  '.query-block',
+  '.table-scroll',
+].join(', ')
+
+/** 块内容区是否有内嵌可见内容（卡片类 / 媒体 / 代码块）：这类块按内容区整块铺色带 */
 function hasEmbeddedContent(root: HTMLElement): boolean {
-  return root.querySelector('img, .image-block, .cm-editor, video, canvas') !== null
+  return root.querySelector(EMBEDDED_CONTENT_SELECTOR) !== null
 }
 
 /** 分割线块：整块入选，观感与点击选中（块选区整块色带）一致 */
