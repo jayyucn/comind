@@ -478,6 +478,8 @@ describe('BlockList Ctrl+Shift+A 捕获分派（#92）', () => {
 
     expect(ev.defaultPrevented).toBe(true)
     expect(Array.from(selection.anchorIds).sort()).toEqual(docOrder(pageId).sort())
+    // 块全选后必须退出编辑态，焦点不能继续困在原块
+    expect(editor.activeBlockId).toBeNull()
 
     wrapper.unmount()
   })

@@ -736,6 +736,9 @@ function handleDocKeyDownCapture(e: KeyboardEvent) {
       // 固化为块选区，可见态只有块高亮。
       collapseResidualNativeSelection()
       selection.selectAll(props.pageId, rootBlockId.value)
+      // 块全选是「选中若干块」而非「编辑某块」：留在编辑态会让焦点/光标困在原块，
+      // 后续按键落进正文而不是块选区。失活编辑器，让焦点回到文档。
+      editorStore.deactivateBlock()
       lastCtrlA.blockId = null // 消费掉：第三次 Ctrl+A 重新计为「第一次」
       return
     }
@@ -750,6 +753,7 @@ function handleDocKeyDownCapture(e: KeyboardEvent) {
   e.preventDefault()
   e.stopPropagation()
   selection.selectAll(props.pageId, rootBlockId.value)
+  editorStore.deactivateBlock()
 }
 
 /**
