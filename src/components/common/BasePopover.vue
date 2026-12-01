@@ -247,7 +247,10 @@ const panelStyle = computed(() => {
     const naturalW = panelScrollW.value || pw
     const place = (s: Placement) => {
       if (s === 'bottom') return { left: rect.left, top: rect.bottom + ANCHOR_GAP }
-      if (s === 'top') return { left: rect.left, top: rect.top - ph - ANCHOR_GAP }
+      // 上方放置必须用内容自然高度，不用 panelH（被 maxHeight 夹过的实测高度）：
+      // 两者不一致时，夹高后的 top 会下移，可能被判成「放得下」而撤销裁剪 → 面板又长高 →
+      // 再被夹高，与 ResizeObserver 形成自激回环（斜杠命令面板闪动）。
+      if (s === 'top') return { left: rect.left, top: rect.top - naturalH - ANCHOR_GAP }
       // 侧向：四侧原语义是「与锚点顶边对齐」，保持不变；-center 变体只把纵向换成
       // 与锚点垂直居中（菜单读起来像从锚点旁探出的一列，而不是从顶边往下挂）。
       const top =

@@ -229,6 +229,35 @@ describe('BasePopover 锚点避让（ADR-0038）', () => {
     anchor.remove()
   })
 
+  it('光标点锚点：面板被夹高后仍按自然高度判定，不撤销裁剪高度', async () => {
+    // 复现斜杠命令面板闪动：光标点无宽度，夹高后实测高度(557) < 内容高度(640)。
+    // 旧逻辑用实测高度算 top，再用自然高度判 fits，零宽锚点的横向不相交恒为真，
+    // 于是误判「放得下」→ 撤掉 maxHeight → 面板长高 → RO 再夹高，形成自激回环。
+    const caretRect = () => new DOMRect(594, 569, 0, 0)
+    const w = mount(BasePopover, {
+      props: { visible: true, anchorEl: caretRect, placement: 'bottom' },
+      slots: { default: '<div style="width:280px;height:640px">p</div>' },
+      attachTo: document.body,
+    })
+    const panel = panelEl()!
+    fakeSize(panel, 280, 640)
+    Object.defineProperty(panel, 'scrollHeight', { configurable: true, get: () => 640 })
+    await w.vm.$nextTick()
+    await w.vm.$nextTick()
+    // 上方可用 = 569 - GAP(4) - EDGE(8) = 557
+    expect(panel.style.maxHeight).toBe('557px')
+    expect(panel.style.top).toBe('8px')
+    expect(panel.style.left).toBe('594px')
+
+    // 模拟夹高后的实测高度变化（真实浏览器由 ResizeObserver 触发 measure）
+    fakeSize(panel, 280, 557)
+    ;(w.vm as unknown as { measure: () => void }).measure()
+    await w.vm.$nextTick()
+    expect(panel.style.maxHeight).toBe('557px')
+    expect(panel.style.top).toBe('8px')
+    w.unmount()
+  })
+
   it('矩形锚点（光标点）：按矩形定位，布局变化时由 getter 实时重算', async () => {
     let caretLeft = 240
     const caretRect = () => new DOMRect(caretLeft, 300, 0, 0)
