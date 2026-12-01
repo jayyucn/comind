@@ -191,6 +191,32 @@ describe('useBlockEditorLifecycle', () => {
   })
 
   describe('handleDelete', () => {
+    it('空的高亮块 Backspace：清 format.callout 退回普通块，不删块、不动光标', async () => {
+      const { lifecycle, blockStore, editorStore, relationshipCleanup, editorRef } = setup()
+      blockStore.blocks[0].format = { callout: 'warn' }
+      const updateFormat = vi.spyOn(blockStore, 'updateBlockFormat').mockResolvedValue(undefined)
+      const updateContent = vi.spyOn(blockStore, 'updateBlockContent').mockResolvedValue(undefined)
+      const deleteSpy = vi.spyOn(blockStore, 'deleteBlocks').mockResolvedValue(undefined)
+      const cleanupSpy = vi.spyOn(relationshipCleanup, 'cleanupAfterDelete').mockResolvedValue({
+        modifiedCrossPageBlocks: [],
+        orphanedTargets: []
+      })
+      const deactivateSpy = vi.spyOn(editorStore, 'deactivateBlock').mockImplementation(() => {})
+      const activateSpy = vi.spyOn(editorStore, 'activateBlock').mockImplementation(() => {})
+      const markSaved = vi.fn()
+      editorRef.value = { markSaved } as never
+
+      await lifecycle.handleDelete()
+
+      expect(updateFormat).toHaveBeenCalledWith('b1', { callout: undefined })
+      expect(updateContent).not.toHaveBeenCalled()
+      expect(deleteSpy).not.toHaveBeenCalled()
+      expect(cleanupSpy).not.toHaveBeenCalled()
+      expect(deactivateSpy).not.toHaveBeenCalled()
+      expect(activateSpy).not.toHaveBeenCalled()
+      expect(markSaved).toHaveBeenCalled()
+    })
+
     it('clears content when no previous block', async () => {
       const { lifecycle, blockStore, editorStore } = setup()
       const updateSpy = vi.spyOn(blockStore, 'updateBlockContent').mockResolvedValue(undefined)
@@ -313,6 +339,57 @@ describe('useBlockEditorLifecycle', () => {
 
       expect(deleteSpy).not.toHaveBeenCalled()
       expect(selectBlocks).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('高亮快捷输入：`|` + Space', () => {
+    function makeFakeEditor(text: string) {
+      const chainObj = {
+        deleteRange: vi.fn(() => chainObj),
+        setTextSelection: vi.fn(() => chainObj),
+        focus: vi.fn(() => chainObj),
+        run: vi.fn(),
+      }
+      return {
+        chainObj,
+        editor: {
+          state: {
+            doc: {
+              descendants: (cb: (n: { isText: boolean; text: string; marks: unknown[]; type: { name: string } }) => void) => {
+                if (text) cb({ isText: true, text, marks: [], type: { name: 'text' } })
+              },
+            },
+          },
+          chain: vi.fn(() => chainObj),
+        },
+      }
+    }
+
+    it('编辑器事务删 `|` 字面并保持编辑态，落库格式设默认注意色', async () => {
+      const { lifecycle, blockStore, editorStore, editorRef } = setup()
+      const { editor, chainObj } = makeFakeEditor('|')
+      editorRef.value = { getEditor: () => editor } as never
+      const updateFormat = vi.spyOn(blockStore, 'updateBlockFormat').mockResolvedValue(undefined)
+      const deactivateSpy = vi.spyOn(editorStore, 'deactivateBlock').mockImplementation(() => {})
+
+      await lifecycle.handleToCallout()
+
+      expect(chainObj.deleteRange).toHaveBeenCalledWith({ from: 1, to: 2 })
+      expect(chainObj.focus).toHaveBeenCalled()
+      expect(deactivateSpy).not.toHaveBeenCalled()
+      expect(updateFormat).toHaveBeenCalledWith('b1', { callout: 'warn' })
+    })
+
+    it('format 里遗留的模板标题声明一并清掉（目录不再认成标题）', async () => {
+      const { lifecycle, blockStore, editorRef } = setup()
+      blockStore.blocks[0].format = { type: 'heading', level: 2 }
+      const { editor } = makeFakeEditor('|')
+      editorRef.value = { getEditor: () => editor } as never
+      const updateFormat = vi.spyOn(blockStore, 'updateBlockFormat').mockResolvedValue(undefined)
+
+      await lifecycle.handleToCallout()
+
+      expect(updateFormat).toHaveBeenCalledWith('b1', { callout: 'warn', type: undefined, level: undefined })
     })
   })
 

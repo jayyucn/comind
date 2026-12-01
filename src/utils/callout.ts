@@ -57,6 +57,14 @@ export function isCalloutTone(value: unknown): value is CalloutTone {
   return typeof value === 'string' && (CALLOUT_TONES as readonly string[]).includes(value)
 }
 
+/** 高亮块快捷输入字面量：单独一个竖线（`|` 后空格触发，与 `---` + 空格转分割线同模式） */
+export const CALLOUT_MARKDOWN = '|'
+
+/** 快捷输入判定：整块正文 trim 后恰好是竖线 */
+export function isCalloutShortcut(text: string): boolean {
+  return text.trim() === CALLOUT_MARKDOWN
+}
+
 /**
  * 从 `format` 读出语义。
  *

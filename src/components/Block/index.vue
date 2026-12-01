@@ -502,6 +502,7 @@ const {
   handleMerge,
   handleDeleteNext,
   handleToDivider,
+  handleToCallout,
   handleDelete,
   handleIndent,
   handleOutdent,
@@ -1109,6 +1110,7 @@ watch(isActive, (active) => {
               @split="handleSplit"
               @merge="handleMerge"
               @to-divider="handleToDivider"
+              @to-callout="handleToCallout"
               @delete-next="onDeleteNext"
               @delete="handleDelete"
               @indent="handleIndent"

@@ -96,6 +96,8 @@ describe('createEditorEvents — 声明式事件表', () => {
       { detail: { type: 'split', pos: 7 }, expectArgs: ['split', 7] },
       { detail: { type: 'delete' }, expectArgs: ['delete'] },
       { detail: { type: 'merge' }, expectArgs: ['merge'] },
+      { detail: { type: 'toDivider' }, expectArgs: ['toDivider'] },
+      { detail: { type: 'toCallout' }, expectArgs: ['toCallout'] },
       { detail: { type: 'indent' }, expectArgs: ['indent'] },
       { detail: { type: 'outdent' }, expectArgs: ['outdent'] },
       { detail: { type: 'moveUp', x: 50 }, expectArgs: ['moveUp', 50] },

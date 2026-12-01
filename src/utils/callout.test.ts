@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { calloutFormatPatch, calloutToneOf, isCalloutTone } from './callout'
+import { calloutFormatPatch, calloutToneOf, isCalloutShortcut, isCalloutTone } from './callout'
 
 describe('callout — 语义值的读与写', () => {
   it('四种语义都能读回', () => {
@@ -27,5 +27,14 @@ describe('callout — 语义值的读与写', () => {
     expect(calloutFormatPatch('info')).toEqual({ callout: 'info' })
     expect(calloutFormatPatch(null)).toEqual({ callout: undefined })
     expect(JSON.stringify(calloutFormatPatch(null))).toBe('{}')
+  })
+
+  it('isCalloutShortcut：整块正文恰为 `|` 才触发，其余内容不放行', () => {
+    expect(isCalloutShortcut('|')).toBe(true)
+    expect(isCalloutShortcut(' | ')).toBe(true)
+    expect(isCalloutShortcut('||')).toBe(false)
+    expect(isCalloutShortcut('|x')).toBe(false)
+    expect(isCalloutShortcut('x|')).toBe(false)
+    expect(isCalloutShortcut('')).toBe(false)
   })
 })

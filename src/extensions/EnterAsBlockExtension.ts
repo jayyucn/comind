@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { Extension } from '@tiptap/core'
 
 import { hasModalOpen } from '../composables/useModalKeyboard'
+import { isCalloutShortcut } from '../utils/callout'
 import { isDividerShortcut } from '../utils/divider'
 import { docToText } from '../utils/editor-text'
 import { inlineMarksToHtml } from '../utils/inline-marks'
@@ -33,12 +34,23 @@ const EnterAsBlockExtension = Extension.create({
       // 空段落输入 `---` 后空格：同上，且这个空格本身不落到文档里
       Space: ({ editor }) => {
         if (hasModalOpen()) return false
-        if (!isDividerShortcut(docToText(editor.state.doc))) return false
-        editor.view.dom.dispatchEvent(new CustomEvent('enter-as-block', {
-          bubbles: true,
-          detail: { type: 'toDivider' }
-        }))
-        return true
+        const text = docToText(editor.state.doc)
+        if (isDividerShortcut(text)) {
+          editor.view.dom.dispatchEvent(new CustomEvent('enter-as-block', {
+            bubbles: true,
+            detail: { type: 'toDivider' }
+          }))
+          return true
+        }
+        // 空段落输入 `|` 后空格：块转高亮（ADR-0063），`|` 与空格都不落库
+        if (isCalloutShortcut(text)) {
+          editor.view.dom.dispatchEvent(new CustomEvent('enter-as-block', {
+            bubbles: true,
+            detail: { type: 'toCallout' }
+          }))
+          return true
+        }
+        return false
       },
 
       'Shift-Enter': ({ editor }) => {

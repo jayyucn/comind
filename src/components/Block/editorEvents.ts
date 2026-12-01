@@ -387,6 +387,10 @@ export function createEditorEvents(ctx: EditorEventCtx): Record<string, (e: Even
         // 空段落输入 `---` 后的回车/空格：块侧负责转类型并续建空段落
         ctx.emit('toDivider')
         break
+      case 'toCallout':
+        // 空段落输入 `|` 后的空格：块侧清字面并设 format.callout，光标留在块内
+        ctx.emit('toCallout')
+        break
       case 'exitEdit':
         ctx.emit('exitEdit')
         break

@@ -19,7 +19,7 @@ import type { useEditorStore } from '../../../stores/editor'
 import { useTagsStore } from '../../../stores/tags'
 import type { BlockTypeEditorExposed } from '../../../types/block-type'
 import { isNonEditableLeafBlock } from '../../../utils/block-helpers'
-import { calloutToneOf } from '../../../utils/callout'
+import { calloutFormatPatch, calloutToneOf, DEFAULT_CALLOUT_TONE } from '../../../utils/callout'
 import { DATE_REF_AT_REGEX, type DateRefKind, normalizeRecurrence, type RecurrenceRule, serializeDateRef } from '../../../utils/date-ref'
 import { docToText } from '../../../utils/editor-text'
 import { openExternalUrl } from '../../../utils/external-link'
@@ -520,7 +520,45 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     editorStore.activateBlock(caret.id, 1)
   })
 
+  /**
+   * `|` + Space：空段落就地转高亮块（ADR-0063 D2），`|` 字面不落库，光标留在块内继续输入。
+   *
+   * 与 toDivider 不同（分割线转类型、光标移入后续新块），高亮块要**保持编辑态**：
+   * `|` 只存在于编辑器里（打字保存走 300ms 防抖），必须走编辑器事务删字面、
+   * 再经活动块同步出口落库 —— 否则随后的 format 保存会把 `|` 盖回来。
+   */
+  async function handleToCallout() {
+    const block = blockStore.getBlock(blockId.value)
+    if (!block) return
+    const editor = editorRef.value?.getEditor?.()
+    if (editor) {
+      const text = docToText(editor.state.doc)
+      editor.chain()
+        .deleteRange({ from: 1, to: 1 + text.length })
+        .setTextSelection(1)
+        .focus()
+        .run()
+    }
+    await editorStore.flushActiveContent(blockId.value)
+
+    const nextFormat: Record<string, unknown> = calloutFormatPatch(DEFAULT_CALLOUT_TONE)
+    if (block.format?.type === 'heading') {
+      // 模板遗留的标题声明也活在 format 里；不清会让目录仍把这个高亮块当标题
+      nextFormat.type = undefined
+      nextFormat.level = undefined
+    }
+    await blockStore.updateBlockFormat(blockId.value, nextFormat)
+  }
+
   async function handleDelete() {
+    // 空的高亮块 Backspace：先摘语义壳退回普通块（不删块、光标原地不动），
+    // 再按一次 Backspace 才走下方正常的删除/合并流程。
+    if (calloutToneOf(blockStore.getBlock(blockId.value)?.format)) {
+      if (editorRef.value) editorRef.value.markSaved()
+      await blockStore.updateBlockFormat(blockId.value, calloutFormatPatch(null))
+      return
+    }
+
     const prevBlock = blockStore.findPreviousVisibleBlock(blockId.value)
     const prevId = prevBlock?.id
 
@@ -992,6 +1030,7 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     handleMerge,
     handleDeleteNext,
     handleToDivider,
+    handleToCallout,
     handleDelete,
     handleIndent,
     handleOutdent,

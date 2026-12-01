@@ -109,6 +109,20 @@ describe('EnterAsBlockExtension — 派发侧', () => {
     expect(plain.log).toEqual([])
   })
 
+  it('空段落 `|` + Space → toCallout 且吞掉空格；`---` 优先转分割线；带其它内容不放行', () => {
+    const callout = makeEditor({ text: '|' })
+    expect(shortcuts['Space']({ editor: callout.editor })).toBe(true)
+    expect(callout.log).toEqual([{ name: 'enter-as-block', detail: { type: 'toCallout' } }])
+
+    const divider = makeEditor({ text: '---' })
+    expect(shortcuts['Space']({ editor: divider.editor })).toBe(true)
+    expect(divider.log).toEqual([{ name: 'enter-as-block', detail: { type: 'toDivider' } }])
+
+    const plain = makeEditor({ text: '|x' })
+    expect(shortcuts['Space']({ editor: plain.editor })).toBe(false)
+    expect(plain.log).toEqual([])
+  })
+
   it('Delete 在行尾 → 派发 cancelable 的 delete-next-block，由块侧决定是否接管', () => {
     const { editor, dom } = makeEditor({ text: 'abc', parentOffset: 3, parentSize: 3, from: 3, to: 3 })
     let received = false
