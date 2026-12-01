@@ -876,7 +876,7 @@ defineExpose({
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .editor-wrapper {
   flex: 1;
   outline: none;
@@ -887,7 +887,8 @@ defineExpose({
 .editor-placeholder {
   position: absolute;
   top: 2px;
-  left: 4px;
+  // 与 .tiptap 正文左缘同起点（纯文本块已去掉 4px 左内边距，见 _block.scss）
+  left: 0;
   pointer-events: none;
   user-select: none;
   color: var(--text-tertiary);

@@ -585,6 +585,17 @@ $callout-tones: (
   font-size: var(--editor-font-size);
 }
 
+// 纯文本块（普通段落 / 标题）去掉左 4px 内边距，让正文左缘对齐色块 / 代码块左沿。
+// 列表项靠这 4px 给 marker 站位、callout 内文另有 36px 内缩（图标列），两者排除。
+// 编辑态（.tiptap）同款规则写在这里而非 Editor.vue：scoped style 无法引用父级 .block-content；
+// 两态必须成对，否则进出编辑时文字左右跳 4px。选区色带取 .block-content 左右缘，无需同步。
+.block-content:not([class*='is-callout-']) {
+  > .block-text:not(:has(.block-list)):not(.block-text--unregistered),
+  > .editor-wrapper .tiptap:not(:has(.pm-list-item)) {
+    padding-left: 0;
+  }
+}
+
 .block-placeholder {
   color: var(--color-ink-faint);
   font-size: var(--editor-font-size);
