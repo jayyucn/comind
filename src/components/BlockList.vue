@@ -1162,6 +1162,23 @@ const textSelectionPaint = computed(() => {
 // 这里把每个选中块的**行带**量成视口矩形，按连续段合并成单层再画。
 const blockSelectionRects = ref<SelectionRect[]>([])
 
+/**
+ * 最近的纵向滚动祖先的视口矩形。
+ *
+ * 覆盖层是 fixed + Teleport 到 body，不受滚动容器的 `overflow` 裁剪：滚出内容区上缘的
+ * 行带会一路画到 pane 标签条 / 顶部 sticky-header 的高度上（全选后滚动时的「色块压顶栏」）。
+ * 绘制前按此矩形裁一刀，色带只出现在内容可视区内。
+ */
+function scrollViewportRect(el: HTMLElement): DOMRect | null {
+  let node = el.parentElement
+  while (node) {
+    const { overflowY } = getComputedStyle(node)
+    if (overflowY === 'auto' || overflowY === 'scroll') return node.getBoundingClientRect()
+    node = node.parentElement
+  }
+  return null
+}
+
 function refreshBlockSelection() {
   const root = rootEl.value
   if (!root) {
@@ -1169,6 +1186,7 @@ function refreshBlockSelection() {
     return
   }
   const blocks = blockStore.getBlocksByPage(props.pageId)
+  const view = scrollViewportRect(root)
   const rects: SelectionRect[] = []
   for (const block of blocks) {
     if (!selection.isBlockSelected(block.id)) continue
@@ -1192,7 +1210,11 @@ function refreshBlockSelection() {
     if (!colBox || !(colBox.width > 0)) continue
     for (const ink of blockInkRects(el)) {
       if (!(ink.height > 0)) continue
-      rects.push({ left: colBox.left, top: ink.top, width: colBox.width, height: ink.height })
+      // 裁到内容可视区（见 scrollViewportRect）：行带上缘/下缘越界时只保留可见部分
+      const top = view ? Math.max(ink.top, view.top) : ink.top
+      const bottom = view ? Math.min(ink.top + ink.height, view.bottom) : ink.top + ink.height
+      if (!(bottom > top)) continue
+      rects.push({ left: colBox.left, top, width: colBox.width, height: bottom - top })
     }
   }
   blockSelectionRects.value = mergeSelectionRects(rects)
