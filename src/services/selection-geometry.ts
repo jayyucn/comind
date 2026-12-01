@@ -807,6 +807,11 @@ export function blockInkRects(blockEl: HTMLElement): SelectionRect[] {
   const boxRect = (r: { left: number; top: number; width: number; height: number }): SelectionRect[] =>
     r.width > 0 && r.height > 0 ? [{ left: r.left, top: r.top, width: r.width, height: r.height }] : []
 
+  // 表格的 .block-content 还包含 .table-block 的上下 padding；块选区只染表格描边内盒，
+  // 避免 Ctrl+A 选中 table block 或整页全选时色块越过描边、与普通块高度口径不一致。
+  const tableScroll = blockEl.querySelector<HTMLElement>('.table-scroll')
+  if (tableScroll) return boxRect(tableScroll.getBoundingClientRect())
+
   if (isAtomicTextBlock(blockEl) || hasEmbeddedContent(root)) return boxRect(box)
   if (isDividerBlock(root)) {
     // 分割线没有文字行盒，量它的渲染盒（`.divider-render`：24px，竖直居中于块内）——

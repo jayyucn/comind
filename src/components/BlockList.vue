@@ -13,6 +13,7 @@
  * - handleDragEnd 将 tree 变更同步回 store（parentId + pos）
  * - store 结构变更通过结构签名 watch（#118 D2）触发 syncFromStore 重建树
  */
+import { EditorView } from '@codemirror/view'
 import { TextSelection } from '@tiptap/pm/state'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 
@@ -697,6 +698,41 @@ function shouldEscalateToBlockSelectAll(blockId: string): boolean {
   return isActiveBlockFullySelected()
 }
 
+/** CodeMirror 当前选区是否覆盖整篇代码；空代码视为已覆盖。 */
+function isCodeSelectionAll(target: HTMLElement): boolean {
+  const editorDom = target.closest('.cm-editor')
+  if (!(editorDom instanceof HTMLElement)) return false
+  const view = EditorView.findFromDOM(editorDom)
+  if (!view) return false
+  const { from, to } = view.state.selection.main
+  return view.state.doc.length === 0 || (from === 0 && to === view.state.doc.length)
+}
+
+/** 当前表格单元格是否已全选；空单元格没有文本阶段，直接视为已覆盖。 */
+function isCellSelectionAll(cell: HTMLElement): boolean {
+  if (!cell.textContent) return true
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false
+  const range = sel.getRangeAt(0)
+  if (!cell.contains(range.startContainer) || !cell.contains(range.endContainer)) return false
+  const full = document.createRange()
+  full.selectNodeContents(cell)
+  return range.compareBoundaryPoints(Range.START_TO_START, full) <= 0
+    && range.compareBoundaryPoints(Range.END_TO_END, full) >= 0
+}
+
+/** 非 text 块升级为整页块全选：清掉原生文本选区并退出编辑态。 */
+function commitPageBlockSelection(e?: KeyboardEvent) {
+  if (e) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  collapseResidualNativeSelection()
+  selection.selectAll(props.pageId, rootBlockId.value)
+  editorStore.deactivateBlock()
+  lastCtrlA.blockId = null
+}
+
 /**
  * 解析 Ctrl(+Shift)+A 的上下文块；null = 不接管（侧栏 / 输入框 / 非本页 / 列表外）。
  * 两个 chord（纯 Ctrl+A 与 Ctrl+Shift+A）共用，避免口径漂移。
@@ -706,7 +742,14 @@ function resolveSelectAllContextBlockId(e: KeyboardEvent): string | null {
   const target = e.target as HTMLElement | null
   // 焦点丢失到 body/document（点击不可聚焦元素后）：回退到最近一次点击的 block 判断上下文
   const isBodyOrDocument = !target || target === document.body || target === document.documentElement
-  const fallbackBlockId = isBodyOrDocument ? lastClickedBlockId : null
+  const selectedIds = Array.from(selection.anchorIds)
+  const selectedFallbackId = selectedIds.length === 1 ? selectedIds[0] : null
+  const selectedFallback = selectedFallbackId ? blockStore.getBlock(selectedFallbackId) : null
+  const preferSelectedFallback = selectedFallback
+    && ['image', 'divider', 'table', 'code'].includes(selectedFallback.type)
+  const fallbackBlockId = isBodyOrDocument
+    ? (preferSelectedFallback ? selectedFallbackId : lastClickedBlockId)
+    : null
   const ctxBlockId = fallbackBlockId ?? (
     target && typeof target.closest === 'function'
       ? (target.closest('[data-block-id]') as HTMLElement | null)?.dataset.blockId ?? null
@@ -715,8 +758,15 @@ function resolveSelectAllContextBlockId(e: KeyboardEvent): string | null {
   if (!ctxBlockId) return null // 非 BlockList 区域交由 App.vue 全局兜底
   const ctxBlock = blockStore.getBlock(ctxBlockId)
   if (!ctxBlock || ctxBlock.pageId !== props.pageId) return null
-  // 输入框/非 TipTap contenteditable（含 CodeMirror 编辑区）保留控件自身 Ctrl(+Shift)+A
-  if (isInEditableInput(e)) return null
+  // 真实输入框保留控件自身行为；CodeMirror / 表格单元格虽是 contenteditable，
+  // 但属于块编辑器，交给下面的非 text 块状态分派。
+  if (isInEditableInput(e)) {
+    if (e.shiftKey) return null
+    const editable = target?.closest('[contenteditable="true"]') as HTMLElement | null
+    const isCodeEditor = ctxBlock.type === 'code' && !!editable?.closest('.cm-editor')
+    const isTableCell = ctxBlock.type === 'table' && !!editable?.classList.contains('cell-input')
+    if (!isCodeEditor && !isTableCell) return null
+  }
   return ctxBlockId
 }
 
@@ -725,9 +775,50 @@ function handleDocKeyDownCapture(e: KeyboardEvent) {
   if (!isSelectAllChord) return
   const ctxBlockId = resolveSelectAllContextBlockId(e)
 
-  // 纯 Ctrl/Cmd+A：第一次交还 TipTap 原生（块内全文选择）；第二次升级为整页块全选
+  // 纯 Ctrl/Cmd+A：非 text 块按自身选区状态升级；text 块仍按原有双按规则处理。
   //（与 Ctrl+Shift+A 同口径，走 selectAll 固化为块选区）。
   if (!e.shiftKey) {
+    if (ctxBlockId) {
+      const block = blockStore.getBlock(ctxBlockId)
+      if (block?.type === 'image' || block?.type === 'divider') {
+        commitPageBlockSelection(e)
+        return
+      }
+      if (block?.type === 'code') {
+        const target = e.target as HTMLElement | null
+        if (selection.isBlockSelected(ctxBlockId) || (target && isCodeSelectionAll(target))) {
+          commitPageBlockSelection(e)
+        }
+        return
+      }
+      if (block?.type === 'table') {
+        if (selection.isBlockSelected(ctxBlockId)) {
+          commitPageBlockSelection(e)
+          return
+        }
+        const target = e.target as HTMLElement | null
+        const cell = target?.closest<HTMLElement>('.cell-input')
+        if (cell && !isCellSelectionAll(cell)) {
+          e.preventDefault()
+          e.stopPropagation()
+          const range = document.createRange()
+          range.selectNodeContents(cell)
+          const nativeSelection = window.getSelection()
+          nativeSelection?.removeAllRanges()
+          nativeSelection?.addRange(range)
+          return
+        }
+        if (cell && isCellSelectionAll(cell)) {
+          e.preventDefault()
+          e.stopPropagation()
+          collapseResidualNativeSelection()
+          selection.selectBlocks([ctxBlockId])
+          editorStore.deactivateBlock()
+          lastCtrlA.blockId = null
+        }
+        return
+      }
+    }
     if (ctxBlockId && shouldEscalateToBlockSelectAll(ctxBlockId)) {
       e.preventDefault()
       e.stopPropagation()
@@ -1189,6 +1280,9 @@ function refreshBlockSelection() {
   const view = scrollViewportRect(root)
   const rects: SelectionRect[] = []
   const rowBoxOf = (el: HTMLElement): DOMRect => {
+    const table = el.querySelector<HTMLElement>(':scope > .block-row .table-scroll')
+    const tableBox = table?.getBoundingClientRect()
+    if (tableBox && tableBox.height > 0) return tableBox
     const row = el.querySelector<HTMLElement>(':scope > .block-row')
     const rowBox = row?.getBoundingClientRect()
     return rowBox && rowBox.height > 0 ? rowBox : el.getBoundingClientRect()

@@ -24,6 +24,7 @@
  * 硬编码 throw，既存环境局限）。`ensureWikiLinkTargets` / `notifyCreatedPages` 被 mock
  * 成 spy（外呼依赖），其被调用与否本身就是粘贴分发的证据。
  */
+import { EditorView } from '@codemirror/view'
 import { describe, test, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest'
 import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
@@ -201,10 +202,11 @@ function dispatchMouse(type: 'mousedown' | 'mousemove' | 'mouseup', target: Even
   return ev
 }
 
-function dispatchKey(key: string, mods: { ctrl?: boolean; shift?: boolean } = {}, target: EventTarget = document.body): KeyboardEvent {
+function dispatchKey(key: string, mods: { ctrl?: boolean; meta?: boolean; shift?: boolean } = {}, target: EventTarget = document.body): KeyboardEvent {
   const ev = new KeyboardEvent('keydown', {
     key,
     ctrlKey: !!mods.ctrl,
+    metaKey: !!mods.meta,
     shiftKey: !!mods.shift,
     bubbles: true,
     cancelable: true,
@@ -546,6 +548,203 @@ describe('BlockList Ctrl+Shift+A 捕获分派（#92）', () => {
     expect(selection.anchorIds.size).toBe(0)
 
     outside.remove()
+    wrapper.unmount()
+  })
+})
+
+describe('BlockList 非 text 块 Ctrl+A 升级', () => {
+  test.each(['image', 'divider'] as const)('%s 第一次 Ctrl+A 直接整页块全选（含 body 焦点回退）', async (type) => {
+    const store = useBlockStore()
+    const editor = useEditorStore()
+    const pageId = `page-ctrla-${type}`
+    const block = await store.createBlock({
+      pageId,
+      content: type === 'image' ? '![x](x.png)' : '',
+      type,
+    })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+
+    dispatchMouse('mouseup', blockEl(block.id).querySelector('.block-properties') ?? blockEl(block.id), 0, 0)
+    const ev = dispatchKey('a', { ctrl: true }, document.body)
+
+    expect(ev.defaultPrevented).toBe(true)
+    expect(Array.from(selection.anchorIds).sort()).toEqual(docOrder(pageId).sort())
+    expect(editor.activeBlockId).toBeNull()
+
+    wrapper.unmount()
+  })
+
+  test('code：第一次放行原生选代码，选区覆盖全文后第二次整页全选', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-ctrla-code'
+    const code = await store.createBlock({ pageId, content: 'const a = 1', type: 'code' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const codeEl = blockEl(code.id)
+    const cmEditor = document.createElement('div')
+    cmEditor.className = 'cm-editor'
+    const cmContent = document.createElement('div')
+    cmContent.className = 'cm-content'
+    cmContent.setAttribute('contenteditable', 'true')
+    cmContent.textContent = 'const a = 1'
+    cmEditor.appendChild(cmContent)
+    ;(codeEl.querySelector('.block-content') ?? codeEl).appendChild(cmEditor)
+
+    const main = { from: 0, to: 0 }
+    const fakeView = {
+      state: { selection: { main }, doc: { length: 11 } },
+    } as unknown as EditorView
+    const findSpy = vi.spyOn(EditorView, 'findFromDOM').mockReturnValue(fakeView)
+
+    try {
+      const first = dispatchKey('a', { ctrl: true }, cmContent)
+      expect(first.defaultPrevented).toBe(false)
+      expect(selection.anchorIds.size).toBe(0)
+
+      main.to = 11
+      const second = dispatchKey('a', { meta: true }, cmContent)
+      expect(second.defaultPrevented).toBe(true)
+      expect(Array.from(selection.anchorIds).sort()).toEqual(docOrder(pageId).sort())
+    } finally {
+      findSpy.mockRestore()
+    }
+
+    wrapper.unmount()
+  })
+
+  test('code 为空：第一次 Ctrl+A 跳过代码选择阶段，直接整页全选', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-ctrla-code-empty'
+    const code = await store.createBlock({ pageId, content: '', type: 'code' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const codeEl = blockEl(code.id)
+    const cmEditor = document.createElement('div')
+    cmEditor.className = 'cm-editor'
+    const cmContent = document.createElement('div')
+    cmContent.className = 'cm-content'
+    cmContent.setAttribute('contenteditable', 'true')
+    cmEditor.appendChild(cmContent)
+    ;(codeEl.querySelector('.block-content') ?? codeEl).appendChild(cmEditor)
+
+    const fakeView = {
+      state: { selection: { main: { from: 0, to: 0 } }, doc: { length: 0 } },
+    } as unknown as EditorView
+    const findSpy = vi.spyOn(EditorView, 'findFromDOM').mockReturnValue(fakeView)
+
+    try {
+      const ev = dispatchKey('a', { ctrl: true }, cmContent)
+      expect(ev.defaultPrevented).toBe(true)
+      expect(Array.from(selection.anchorIds).sort()).toEqual(docOrder(pageId).sort())
+    } finally {
+      findSpy.mockRestore()
+    }
+
+    wrapper.unmount()
+  })
+
+  test('table：单元格全文 → table block → 整页块全选', async () => {
+    const store = useBlockStore()
+    const editor = useEditorStore()
+    const pageId = 'page-ctrla-table'
+    const table = await store.createBlock({
+      pageId,
+      content: '',
+      type: 'table',
+      format: { table: { rows: [['abc']], header: false } },
+    })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const tableEl = blockEl(table.id)
+    const cell = document.createElement('div')
+    cell.className = 'cell-input'
+    cell.setAttribute('contenteditable', 'true')
+    cell.textContent = 'abc'
+    ;(tableEl.querySelector('.block-content') ?? tableEl).appendChild(cell)
+
+    const first = dispatchKey('a', { ctrl: true }, cell)
+    expect(first.defaultPrevented).toBe(true)
+    expect(window.getSelection()?.toString()).toBe('abc')
+    expect(selection.anchorIds.size).toBe(0)
+
+    const range = document.createRange()
+    range.selectNodeContents(cell)
+    const nativeSelection = window.getSelection()!
+    nativeSelection.removeAllRanges()
+    nativeSelection.addRange(range)
+
+    const second = dispatchKey('a', { ctrl: true }, cell)
+    expect(second.defaultPrevented).toBe(true)
+    expect(Array.from(selection.anchorIds)).toEqual([table.id])
+    expect(editor.activeBlockId).toBeNull()
+
+    const third = dispatchKey('a', { ctrl: true }, tableEl)
+    expect(third.defaultPrevented).toBe(true)
+    expect(Array.from(selection.anchorIds).sort()).toEqual(docOrder(pageId).sort())
+    nativeSelection.removeAllRanges()
+
+    wrapper.unmount()
+  })
+
+  test('table 空单元格：第一次 Ctrl+A 跳过文本阶段，直接选中 table block', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-ctrla-table-empty'
+    const table = await store.createBlock({
+      pageId,
+      content: '',
+      type: 'table',
+      format: { table: { rows: [['']], header: false } },
+    })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const tableEl = blockEl(table.id)
+    const cell = document.createElement('div')
+    cell.className = 'cell-input'
+    cell.setAttribute('contenteditable', 'true')
+    ;(tableEl.querySelector('.block-content') ?? tableEl).appendChild(cell)
+
+    const ev = dispatchKey('a', { ctrl: true }, cell)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(Array.from(selection.anchorIds)).toEqual([table.id])
+
+    wrapper.unmount()
+  })
+
+  test('代码块标题输入框：Ctrl+A 保留输入框原生行为', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-ctrla-code-title-input'
+    const code = await store.createBlock({ pageId, content: 'const a = 1', type: 'code' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const input = document.createElement('input')
+    blockEl(code.id).appendChild(input)
+
+    const ev = dispatchKey('a', { ctrl: true }, input)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(selection.anchorIds.size).toBe(0)
+
+    wrapper.unmount()
+  })
+
+  test('代码块编辑区：Ctrl+Shift+A 保持原生行为', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-ctrla-code-shift'
+    const code = await store.createBlock({ pageId, content: 'const a = 1', type: 'code' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    const cmEditor = document.createElement('div')
+    cmEditor.className = 'cm-editor'
+    const cmContent = document.createElement('div')
+    cmContent.className = 'cm-content'
+    cmContent.setAttribute('contenteditable', 'true')
+    cmEditor.appendChild(cmContent)
+    blockEl(code.id).appendChild(cmEditor)
+
+    const ev = dispatchKey('a', { ctrl: true, shift: true }, cmContent)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(selection.anchorIds.size).toBe(0)
+
     wrapper.unmount()
   })
 })
@@ -1234,6 +1433,94 @@ describe('块选区覆盖层几何', () => {
       expect(masks[1].style.height).toBe('23px')
       expect(130 - (Number.parseFloat(masks[0].style.top) + Number.parseFloat(masks[0].style.height))).toBe(4)
       expect(Number.parseFloat(masks[1].style.top) - 160).toBe(4)
+    } finally {
+      if (realGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', realGetClientRects)
+      else delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+    }
+
+    wrapper.unmount()
+  })
+
+  test('table 单块选中：色块只覆盖 .table-scroll 描边内盒', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-table-mask-single'
+    const table = await store.createBlock({
+      pageId,
+      content: '',
+      type: 'table',
+      format: { table: { rows: [['abc']], header: false } },
+    })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    await flushAsync()
+
+    const el = blockEl(table.id)
+    Object.defineProperty(el, 'getBoundingClientRect', { configurable: true, value: () => rectOf(594, 100, 672, 100) })
+    const content = el.querySelector<HTMLElement>(':scope > .block-row .block-content')!
+    Object.defineProperty(content, 'getBoundingClientRect', { configurable: true, value: () => rectOf(594, 100, 662, 100) })
+    const scroll = el.querySelector<HTMLElement>('.table-scroll')!
+    Object.defineProperty(scroll, 'getBoundingClientRect', { configurable: true, value: () => rectOf(594, 108, 662, 84) })
+
+    selection.selectBlocks([table.id])
+    await flushAsync()
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
+    const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+    expect(masks.length).toBe(1)
+    expect(masks[0].style.top).toBe('108px')
+    expect(masks[0].style.height).toBe('84px')
+
+    wrapper.unmount()
+  })
+
+  test('整页全选：table 色块仍限制在描边内盒，间隙从描边盒计算', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-table-mask-all'
+    const a = await store.createBlock({ pageId, content: 'above' })
+    const table = await store.createBlock({
+      pageId,
+      content: '',
+      type: 'table',
+      format: { table: { rows: [['abc']], header: false } },
+    })
+    const b = await store.createBlock({ pageId, content: 'below' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    await flushAsync()
+
+    const elA = blockEl(a.id)
+    const elTable = blockEl(table.id)
+    const elB = blockEl(b.id)
+    for (const [el, top] of [[elA, 100], [elTable, 130], [elB, 230]] as const) {
+      Object.defineProperty(el, 'getBoundingClientRect', { configurable: true, value: () => rectOf(594, top, 672, top === 130 ? 100 : ROW_H) })
+    }
+    for (const [el, top] of [[elA, 100], [elTable, 130], [elB, 230]] as const) {
+      const content = el.querySelector<HTMLElement>(':scope > .block-row .block-content')!
+      Object.defineProperty(content, 'getBoundingClientRect', { configurable: true, value: () => rectOf(594, top, 662, top === 130 ? 100 : ROW_H) })
+    }
+    const scroll = elTable.querySelector<HTMLElement>('.table-scroll')!
+    Object.defineProperty(scroll, 'getBoundingClientRect', { configurable: true, value: () => rectOf(594, 138, 662, 84) })
+
+    const realGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value(this: Range) {
+        const node = this.startContainer
+        const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement)
+        const block = el?.closest('[data-block-id]')
+        return [rectOf(600, block === elA ? 103 : 233, 300, 24)]
+      },
+    })
+
+    try {
+      selection.selectAll(pageId)
+      await flushAsync()
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
+      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      expect(masks.length).toBe(3)
+      expect(masks[1].style.top).toBe('140px')
+      expect(masks[1].style.height).toBe('80px')
     } finally {
       if (realGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', realGetClientRects)
       else delete (Range.prototype as { getClientRects?: unknown }).getClientRects

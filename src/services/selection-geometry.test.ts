@@ -719,6 +719,17 @@ describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', 
     expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 24 }])
   })
 
+  test('表格块：只量 .table-scroll 描边内盒，不量含 padding 的内容区', () => {
+    const el = blockEl('<div class="table-block"><div class="table-scroll"><table><tr><td>abc</td></tr></table></div></div>')
+    const scroll = el.querySelector<HTMLElement>('.table-scroll')!
+    Object.defineProperty(scroll, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ left: 100, top: 8, width: 500, height: 120 }),
+    })
+
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 8, width: 500, height: 120 }])
+  })
+
   // 卡片类块（embed / 网页链接 / 查询）同样是「内嵌可见内容」：卡片留白不属于任何文字行盒，
   // 只染字行会在卡片中间掏出缺口（与代码块同一类观感 bug）。用 data-h 造高卡片验证是整块。
   test.each([
