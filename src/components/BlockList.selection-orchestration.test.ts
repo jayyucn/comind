@@ -1309,7 +1309,7 @@ describe('块选区覆盖层几何', () => {
       // 覆盖层重算统一走 rAF 调度：等一帧再断言
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 
-      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      const masks = Array.from(wrapper.element.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(1)
       // 左缘 = 正文列左缘 594（不是墨迹 600，也不是入口格 530）
       expect(masks[0].style.left).toBe('594px')
@@ -1367,7 +1367,7 @@ describe('块选区覆盖层几何', () => {
       await flushAsync()
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 
-      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      const masks = Array.from(wrapper.element.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(2)
       expect(masks[0].style.top).toBe('103px')
       expect(masks[0].style.height).toBe('25px')
@@ -1425,7 +1425,7 @@ describe('块选区覆盖层几何', () => {
       await flushAsync()
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 
-      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      const masks = Array.from(wrapper.element.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(2)
       expect(masks[0].style.top).toBe('103px')
       expect(masks[0].style.height).toBe('23px')
@@ -1517,7 +1517,7 @@ describe('块选区覆盖层几何', () => {
       await flushAsync()
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 
-      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      const masks = Array.from(wrapper.element.querySelectorAll<HTMLElement>('.block-selection-rect'))
       expect(masks.length).toBe(3)
       expect(masks[1].style.top).toBe('140px')
       expect(masks[1].style.height).toBe('80px')

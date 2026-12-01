@@ -1254,22 +1254,13 @@ const textSelectionPaint = computed(() => {
 const blockSelectionRects = ref<SelectionRect[]>([])
 
 /**
- * 最近的纵向滚动祖先的视口矩形。
+ * 块选区覆盖层的坐标基准：rootEl 内容盒（absolute，随内容滚动）。
  *
- * 覆盖层是 fixed + Teleport 到 body，不受滚动容器的 `overflow` 裁剪：滚出内容区上缘的
- * 行带会一路画到 pane 标签条 / 顶部 sticky-header 的高度上（全选后滚动时的「色块压顶栏」）。
- * 绘制前按此矩形裁一刀，色带只出现在内容可视区内。
+ * 覆盖层挂在 rootEl 内而不是 Teleport body：fixed + 视口坐标的画法里，测量→绘制
+ * 比『滚动』晚一帧以上，快速滚动时色块与块瞬时错位（ADR-0065 勘误）。改内容坐标后
+ * 滚动由合成器整层搬动覆盖层，与块零时差；裁剪交给滚动容器的 overflow 天然完成。
+ * rootEl 无 border / padding-top，rect 原点即 absolute 坐标系原点。
  */
-function scrollViewportRect(el: HTMLElement): DOMRect | null {
-  let node = el.parentElement
-  while (node) {
-    const { overflowY } = getComputedStyle(node)
-    if (overflowY === 'auto' || overflowY === 'scroll') return node.getBoundingClientRect()
-    node = node.parentElement
-  }
-  return null
-}
-
 function refreshBlockSelection() {
   const root = rootEl.value
   if (!root) {
@@ -1277,7 +1268,7 @@ function refreshBlockSelection() {
     return
   }
   const blockEls = Array.from(root.querySelectorAll<HTMLElement>('.block[data-block-id]'))
-  const view = scrollViewportRect(root)
+  const rootRect = root.getBoundingClientRect()
   const rects: SelectionRect[] = []
   const rowBoxOf = (el: HTMLElement): DOMRect => {
     const table = el.querySelector<HTMLElement>(':scope > .block-row .table-scroll')
@@ -1304,12 +1295,8 @@ function refreshBlockSelection() {
     if (block.type === 'image') continue
     // 逐块都画：量的是各自的**文字行带**，父子块的色带纵向不重叠，不会叠出更深的色
     // （旧实现量 `.block` 盒含子树全高，才需要「只取根选中块」）。
-    const box = el.getBoundingClientRect()
-    // 只量视口内的块：覆盖层是 fixed 定位，屏外的色带本来也看不见；超长页面
-    // Ctrl+A 全选 + 滚动时（滚动会触发重算），省掉整页 Range 测量。
-    if (box.bottom < 0 || box.top > window.innerHeight) continue
-    // 纵向只取行带（ADR-0065 D3 勘误）：与文本选区同一种细色带，不铺整块高度 ——
-    // 整块量法会把子树全高、行间留白一并染上，Ctrl+A×2 时整页被实心色填满。
+    // 不按视口 skip：滚动不再触发重算，skip 会让滚入视口的新块漏色带；
+    // 重算只发生在选中集合 / 尺寸（RO）/ resize / 布局变化上，全量测量可承受。
     // 横向一律铺**本块正文列**（`.block-content` 的左右缘）：左缘不取行带墨迹
     // （`.block-text` 有 4px 内边距，有字块会比空白块/代码块偏右 4px），右缘不取
     // `.block` 盒（比正文列多出 10px 的滚动条留白）。嵌套子块取其自身正文列，天然带缩进。
@@ -1325,11 +1312,12 @@ function refreshBlockSelection() {
     )
     for (const ink of inkRects) {
       if (!(ink.height > 0)) continue
-      // 裁到内容可视区（见 scrollViewportRect）：行带上缘/下缘越界时只保留可见部分
-      const top = view ? Math.max(ink.top, view.top) : ink.top
-      const bottom = view ? Math.min(ink.top + ink.height, view.bottom) : ink.top + ink.height
-      if (!(bottom > top)) continue
-      rects.push({ left: colBox.left, top, width: colBox.width, height: bottom - top })
+      rects.push({
+        left: colBox.left - rootRect.left,
+        top: ink.top - rootRect.top,
+        width: colBox.width,
+        height: ink.height,
+      })
     }
   }
   blockSelectionRects.value = mergeSelectionRects(rects)
@@ -1348,9 +1336,15 @@ function scheduleBlockSelectionRefresh() {
   blockSelectionRefresh.schedule()
 }
 
-function handleViewportChange() {
+/** 滚动：文本高亮 / 闪烁层仍是视口坐标，必须跟着滚。块选区已改内容坐标，滚动不用重算。 */
+function handleViewportScroll() {
   refreshTextHighlight()
   refreshFlashRects()
+}
+
+/** resize / 布局变化：视口宽度或内容布局变了，三层都要重算。 */
+function handleViewportResize() {
+  handleViewportScroll()
   scheduleBlockSelectionRefresh()
 }
 
@@ -1430,10 +1424,9 @@ function syncBlockSelectionObserver() {
   blockSelectionObserver = null
   const root = rootEl.value
   if (!root || typeof ResizeObserver === 'undefined') return
-  const targets = blockStore.getBlocksByPage(props.pageId)
-    .filter(block => selection.isBlockSelected(block.id))
-    .map(block => root.querySelector<HTMLElement>(`.block[data-block-id="${block.id}"] > .block-row`))
-    .filter((el): el is HTMLElement => !!el)
+  // 观察全部渲染块（不只选中块）：非选中块的高度变化（iframe 异步撑高 / 图片懒加载）
+  // 会推动选中块移动；滚动不再兜底重算，RO 是唯一的位移触发源。
+  const targets = Array.from(root.querySelectorAll<HTMLElement>('.block[data-block-id] > .block-row'))
   if (!targets.length) return
   blockSelectionObserver = new ResizeObserver(scheduleBlockSelectionRefresh)
   for (const el of targets) blockSelectionObserver.observe(el)
@@ -1846,11 +1839,11 @@ onMounted(() => {
   rootEl.value?.addEventListener('mouseover', onChipMouseOver)
   rootEl.value?.addEventListener('mouseout', onChipMouseOut)
   rootEl.value?.addEventListener(CHIP_CREATED_EVENT, onChipCreatedFromTyping)
-  // 文本选区覆盖层高亮需随滚动/缩放重绘（视口矩形会失效）
-  document.addEventListener('scroll', handleViewportChange, true)
-  window.addEventListener('resize', handleViewportChange)
+  // 文本选区覆盖层高亮需随滚动/缩放重绘（视口矩形会失效）；块选区走 resize/layout 路径
+  document.addEventListener('scroll', handleViewportScroll, true)
+  window.addEventListener('resize', handleViewportResize)
   // 折叠侧栏只改内容容器宽度，不派发 resize：不订阅就是「高亮整段留在旧坐标」（见 layout-change.ts）
-  offLayoutChange = onLayoutChange(handleViewportChange)
+  offLayoutChange = onLayoutChange(handleViewportResize)
   // 重挂载（切 tab / 切 pane）后选中集合可能没变，签名 watcher 不会触发，这里补一记
   syncBlockSelectionObserver()
   nextTick(scheduleBlockSelectionRefresh)
@@ -1866,8 +1859,8 @@ onBeforeUnmount(() => {
   rootEl.value?.removeEventListener('mouseover', onChipMouseOver)
   rootEl.value?.removeEventListener('mouseout', onChipMouseOut)
   rootEl.value?.removeEventListener(CHIP_CREATED_EVENT, onChipCreatedFromTyping)
-  document.removeEventListener('scroll', handleViewportChange, true)
-  window.removeEventListener('resize', handleViewportChange)
+  document.removeEventListener('scroll', handleViewportScroll, true)
+  window.removeEventListener('resize', handleViewportResize)
   offLayoutChange?.()
   offLayoutChange = null
   blockSelectionRefresh.cancel()
@@ -1916,15 +1909,14 @@ onBeforeUnmount(() => {
     <WebLinkToolbar />
 
     <!-- 块选区覆盖层（ADR-0065）：连续段合并成单层矩形，替代逐块的 `.cb-selected::after`。
-         Teleport 到 body 同样是为了躲开 transform 祖先对 fixed 的困束（ADR-0032 铁律 2）。 -->
-    <Teleport to="body">
-      <div
-        v-for="(rect, i) in blockSelectionPaint"
-        :key="`block-sel-${i}`"
-        class="block-selection-rect"
-        :style="{ top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px`, borderRadius: rect.borderRadius }"
-      />
-    </Teleport>
+         挂在 rootEl 内用 absolute + 内容坐标：滚动时合成器整层搬动，与块零时差；
+         裁剪交给滚动容器的 overflow，不再手动按视口裁一刀。 -->
+    <div
+      v-for="(rect, i) in blockSelectionPaint"
+      :key="`block-sel-${i}`"
+      class="block-selection-rect"
+      :style="{ top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px`, borderRadius: rect.borderRadius }"
+    />
 
     <!-- 文本选区覆盖层高亮（ADR-0035 D4）：Teleport 到 body，避免 transform 祖先困住 fixed 定位（ADR-0032 铁律 2） -->
     <Teleport to="body">
@@ -1971,6 +1963,9 @@ onBeforeUnmount(() => {
    同名时全局列表行样式 `display:flex + align-items:baseline` 会把本容器当行处理，
    底部留白与末尾空行都会被 baseline 行布局压掉。 */
 .block-root-list {
+  /* 块选区覆盖层（absolute）的定位原点；无 z-index，不新建层叠上下文，
+     覆盖层与块内容的 z 序仍在根上下文比较（见 .block-selection-rect 注释） */
+  position: relative;
   padding-left: 0;
   /* 40px 自身留白 + 原 .page-body 的 space-6 gap（已由 Backlinks 的 margin-top 承担，
      见 _page.scss）——留白因此连续可命中，单击任意位置都能落到末尾空行。 */
@@ -1986,10 +1981,11 @@ onBeforeUnmount(() => {
 
 /* 块选区覆盖层（ADR-0065）：一个连续段一条矩形，段内没有内部边界 —— DPR≠1 时
    才不会在块缝处漏细缝 / 叠深色（逐块 ::after 的老做法必然复发，见 _block.scss）。
-   层级钉在 chrome 之下（$z-sticky - 1）：盖住块内全部内容（含 sticky 表头），
-   但 bullet / 拖拽柄 / 表格行列条 / 文本选区矩形不被染色。 */
+   absolute 挂在 rootEl 内随内容滚动（勘误：fixed + 视口坐标在快速滚动时与块错位一帧以上），
+   裁剪由滚动容器的 overflow 完成。层级钉在 chrome 之下（$z-sticky - 1）：盖住块内
+   全部内容（含 sticky 表头），但 bullet / 拖拽柄 / 表格行列条 / 文本选区矩形不被染色。 */
 .block-selection-rect {
-  position: fixed;
+  position: absolute;
   pointer-events: none;
   background: var(--selection-bg);
   z-index: calc(var(--z-sticky) - 1);

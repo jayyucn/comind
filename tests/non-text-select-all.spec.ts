@@ -88,6 +88,8 @@ test.describe('非 text 块 Ctrl+A 分级升级', () => {
     await expect(page.locator('.block.cb-selected .table-block')).toHaveCount(1)
 
     const scrollBox = await page.locator('.table-scroll').boundingBox()
+    // 色带由 rAF 调度重算（覆盖层几何测量合帧），断言前先等它渲染出来
+    await expect.poll(() => page.locator('.block-selection-rect').count()).toBeGreaterThan(0)
     const maskBox = await page.locator('.block-selection-rect').boundingBox()
     expect(maskBox!.y).toBeCloseTo(scrollBox!.y, 0)
     expect(maskBox!.height).toBeCloseTo(scrollBox!.height, 0)

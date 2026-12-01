@@ -101,8 +101,10 @@ html[data-theme="dark"] {
 // 不能被这条兜底规则一起隐藏（display:none !important 会压过 v-show）。
 // :not(.block-list-task-progress)：根级任务进度条同样是 .block-list 的直接子 div
 // （无 data-* 标记），须一并豁免，否则被 display:none 吞掉。
+// :not(.block-selection-rect)：块选区覆盖层同为直接子 div（absolute + 内容坐标，
+// 随内容滚动），见 BlockList 的 `.block-selection-rect`。
 .block-children > div:not([data-block-id]):not([data-parent-id]):not(.drop-indicator),
-.block-root-list > div:not([data-block-id]):not([data-parent-id]):not(.drop-indicator):not(.block-list-task-progress) {
+.block-root-list > div:not([data-block-id]):not([data-parent-id]):not(.drop-indicator):not(.block-list-task-progress):not(.block-selection-rect) {
   display: none !important;
 }
 
