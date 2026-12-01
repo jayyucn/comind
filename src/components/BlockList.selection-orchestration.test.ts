@@ -1128,4 +1128,117 @@ describe('块选区覆盖层几何', () => {
 
     wrapper.unmount()
   })
+
+  test('相邻选中块之间保留 4px 间隙，选区首尾外缘不内缩', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-block-mask-gap'
+    const a = await store.createBlock({ pageId, content: 'hello' })
+    const b = await store.createBlock({ pageId, content: 'world' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    await flushAsync()
+
+    const elA = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${a.id}"]`)!
+    const elB = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${b.id}"]`)!
+    for (const [el, top] of [[elA, 100], [elB, 130]] as const) {
+      Object.defineProperty(el, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => rectOf(594, top, 672, ROW_H),
+      })
+      const content = el.querySelector<HTMLElement>(':scope > .block-row .block-content')!
+      Object.defineProperty(content, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => rectOf(594, top, 662, ROW_H),
+      })
+    }
+
+    const realGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value(this: Range) {
+        const node = this.startContainer
+        const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement)
+        const block = el?.closest('[data-block-id]')
+        return [rectOf(600, block === elA ? 103 : 133, 300, 24)]
+      },
+    })
+
+    try {
+      selection.selectBlocks([a.id, b.id])
+      await flushAsync()
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
+      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      expect(masks.length).toBe(2)
+      expect(masks[0].style.top).toBe('103px')
+      expect(masks[0].style.height).toBe('25px')
+      expect(masks[1].style.top).toBe('132px')
+      expect(masks[1].style.height).toBe('25px')
+      expect(Number.parseFloat(masks[1].style.top) - (Number.parseFloat(masks[0].style.top) + Number.parseFloat(masks[0].style.height))).toBe(4)
+    } finally {
+      if (realGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', realGetClientRects)
+      else delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+    }
+
+    wrapper.unmount()
+  })
+
+  test('图片块只描边：相邻色块与图片边框之间仍保留 4px 间隙', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-block-mask-image-gap'
+    const a = await store.createBlock({ pageId, content: 'above' })
+    const image = await store.createBlock({ pageId, content: '![alt](x.png)', type: 'image' })
+    const b = await store.createBlock({ pageId, content: 'below' })
+    const wrapper = await mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    await flushAsync()
+
+    const elA = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${a.id}"]`)!
+    const elImage = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${image.id}"]`)!
+    const elB = wrapper.element.querySelector<HTMLElement>(`.block[data-block-id="${b.id}"]`)!
+    for (const [el, top] of [[elA, 100], [elImage, 130], [elB, 160]] as const) {
+      Object.defineProperty(el, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => rectOf(594, top, 672, ROW_H),
+      })
+    }
+    for (const [el, top] of [[elA, 100], [elB, 160]] as const) {
+      const content = el.querySelector<HTMLElement>(':scope > .block-row .block-content')!
+      Object.defineProperty(content, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => rectOf(594, top, 662, ROW_H),
+      })
+    }
+
+    const realGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value(this: Range) {
+        const node = this.startContainer
+        const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement)
+        const block = el?.closest('[data-block-id]')
+        return [rectOf(600, block === elA ? 103 : 163, 300, 24)]
+      },
+    })
+
+    try {
+      selection.selectBlocks([a.id, image.id, b.id])
+      await flushAsync()
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
+      const masks = Array.from(document.body.querySelectorAll<HTMLElement>('.block-selection-rect'))
+      expect(masks.length).toBe(2)
+      expect(masks[0].style.top).toBe('103px')
+      expect(masks[0].style.height).toBe('23px')
+      expect(masks[1].style.top).toBe('164px')
+      expect(masks[1].style.height).toBe('23px')
+      expect(130 - (Number.parseFloat(masks[0].style.top) + Number.parseFloat(masks[0].style.height))).toBe(4)
+      expect(Number.parseFloat(masks[1].style.top) - 160).toBe(4)
+    } finally {
+      if (realGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', realGetClientRects)
+      else delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+    }
+
+    wrapper.unmount()
+  })
 })

@@ -32,7 +32,7 @@ import {
   NON_PLAIN_UNIT_LABEL,
   renderedOffsetToEncodedOffset,
 } from '../services/render-text'
-import { blockInkRects, blockOffsetFromPoint, exposedRectCorners, mergeSelectionRects, type RectCorners, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
+import { applyBlockSelectionGaps, blockInkRects, blockOffsetFromPoint, exposedRectCorners, mergeSelectionRects, type RectCorners, selectionClientRects, type SelectionRect } from '../services/selection-geometry'
 import { normalizeTextRange, planTextRangeLinkWrap, textRangeIncludesBlockType } from '../services/text-range'
 import { fetchAndApplyChipMeta } from '../services/web-link-actions'
 import { useBlockStore } from '../stores/blocks'
@@ -1185,17 +1185,31 @@ function refreshBlockSelection() {
     blockSelectionRects.value = []
     return
   }
-  const blocks = blockStore.getBlocksByPage(props.pageId)
+  const blockEls = Array.from(root.querySelectorAll<HTMLElement>('.block[data-block-id]'))
   const view = scrollViewportRect(root)
   const rects: SelectionRect[] = []
-  for (const block of blocks) {
-    if (!selection.isBlockSelected(block.id)) continue
+  const rowBoxOf = (el: HTMLElement): DOMRect => {
+    const row = el.querySelector<HTMLElement>(':scope > .block-row')
+    const rowBox = row?.getBoundingClientRect()
+    return rowBox && rowBox.height > 0 ? rowBox : el.getBoundingClientRect()
+  }
+  const selectionInsetOfNeighbor = (el: HTMLElement | undefined): number => {
+    if (!el) return 0
+    const blockId = el.getAttribute('data-block-id')
+    if (!blockId || !selection.isBlockSelected(blockId) || !(rowBoxOf(el).height > 0)) return 0
+    // 图片块只有描边、没有选区色带，因此相邻色块要让出完整 4px 间隙。
+    return blockStore.getBlock(blockId)?.type === 'image' ? 4 : 2
+  }
+  for (let blockIndex = 0; blockIndex < blockEls.length; blockIndex++) {
+    const el = blockEls[blockIndex]
+    const blockId = el.getAttribute('data-block-id')
+    if (!blockId) continue
+    const block = blockStore.getBlock(blockId)
+    if (!block || block.pageId !== props.pageId || !selection.isBlockSelected(blockId)) continue
     // 图片块的选中态由 ImageRender 自身的描边表达，不再铺选区色带（与跨块文本选区一致）
     if (block.type === 'image') continue
     // 逐块都画：量的是各自的**文字行带**，父子块的色带纵向不重叠，不会叠出更深的色
     // （旧实现量 `.block` 盒含子树全高，才需要「只取根选中块」）。
-    const el = root.querySelector<HTMLElement>(`.block[data-block-id="${block.id}"]`)
-    if (!el) continue
     const box = el.getBoundingClientRect()
     // 只量视口内的块：覆盖层是 fixed 定位，屏外的色带本来也看不见；超长页面
     // Ctrl+A 全选 + 滚动时（滚动会触发重算），省掉整页 Range 测量。
@@ -1208,7 +1222,14 @@ function refreshBlockSelection() {
     const col = el.querySelector<HTMLElement>(':scope > .block-row .block-content')
     const colBox = col?.getBoundingClientRect()
     if (!colBox || !(colBox.width > 0)) continue
-    for (const ink of blockInkRects(el)) {
+    const rowBox = rowBoxOf(el)
+    const inkRects = applyBlockSelectionGaps(
+      blockInkRects(el),
+      rowBox,
+      selectionInsetOfNeighbor(blockEls[blockIndex - 1]),
+      selectionInsetOfNeighbor(blockEls[blockIndex + 1]),
+    )
+    for (const ink of inkRects) {
       if (!(ink.height > 0)) continue
       // 裁到内容可视区（见 scrollViewportRect）：行带上缘/下缘越界时只保留可见部分
       const top = view ? Math.max(ink.top, view.top) : ink.top

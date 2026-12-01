@@ -18,7 +18,7 @@
  * 内容为空时渲染成 `<span></span>`（无文本节点，与真机一致）。
  */
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { atomicUnitSpans, blockInkRects, blockOffsetFromPoint, caretBlockOffsetFromDomSelection, collapsedRangeAtBlockOffset, exposedRectCorners, mergeSelectionRects, selectionClientRects, type SelectionRect } from './selection-geometry'
+import { applyBlockSelectionGaps, atomicUnitSpans, blockInkRects, blockOffsetFromPoint, caretBlockOffsetFromDomSelection, collapsedRangeAtBlockOffset, exposedRectCorners, mergeSelectionRects, selectionClientRects, type SelectionRect } from './selection-geometry'
 import type { BlockOffset } from './text-range'
 
 /** 构造一页（数组下标 = 文档序），空串模拟空行 */
@@ -604,6 +604,46 @@ describe('mergeSelectionRects - 压成单层（DPR≠1 的缝 / 叠）', () => {
   })
 })
 
+describe('applyBlockSelectionGaps - 相邻块间 4px，选区段外缘不内缩', () => {
+  const r = (top: number, height: number, width = 100): SelectionRect => ({ left: 10, top, width, height })
+
+  test('孤立选区段：没有相邻块时保持原始行带', () => {
+    const rects = [r(103, 24)]
+    expect(applyBlockSelectionGaps(rects, { top: 100, bottom: 130 }, 0, 0)).toEqual(rects)
+  })
+
+  test('相邻两块：各让出 2px，外侧边缘不动', () => {
+    const first = applyBlockSelectionGaps([r(103, 24)], { top: 100, bottom: 130 }, 0, 2)
+    const second = applyBlockSelectionGaps([r(133, 24)], { top: 130, bottom: 160 }, 2, 0)
+    expect(first).toEqual([r(103, 25)])
+    expect(second).toEqual([r(132, 25)])
+    expect(second[0].top - (first[0].top + first[0].height)).toBe(4)
+  })
+
+  test('中间块：上下各让出 2px，与前后块各留 4px', () => {
+    expect(applyBlockSelectionGaps([r(133, 24)], { top: 130, bottom: 160 }, 2, 2))
+      .toEqual([r(132, 26)])
+  })
+
+  test('图片块没有色带：相邻色块让出完整 4px', () => {
+    const above = applyBlockSelectionGaps([r(103, 24)], { top: 100, bottom: 130 }, 0, 4)
+    const below = applyBlockSelectionGaps([r(163, 24)], { top: 160, bottom: 190 }, 4, 0)
+    expect(above).toEqual([r(103, 23)])
+    expect(below).toEqual([r(164, 23)])
+    expect(130 - (above[0].top + above[0].height)).toBe(4)
+    expect(below[0].top - 160).toBe(4)
+  })
+
+  test('多行块：只调整首行上缘和末行下缘，内部行距不变', () => {
+    const rects = [r(103, 24), r(127, 24, 60), r(151, 24)]
+    expect(applyBlockSelectionGaps(rects, { top: 100, bottom: 180 }, 2, 2)).toEqual([
+      r(102, 25),
+      r(127, 24, 60),
+      r(151, 27),
+    ])
+  })
+})
+
 describe('exposedRectCorners - 色带圆角只给暴露角（段内保持直角，不切成节）', () => {
   const r = (left: number, top: number, width: number, height: number): SelectionRect => ({ left, top, width, height })
   const all = { tl: true, tr: true, br: true, bl: true }
@@ -690,6 +730,19 @@ describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', 
       `<div class="block-root-list"><div data-block-id="b0" data-i="0" data-h="120"><div class="block-content">${html}</div></div></div>`
     const el = document.querySelector<HTMLElement>('[data-block-id="b0"]')!
     expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 120 }])
+  })
+
+  test('高亮块（多行）：内容区整块铺色，卡片上下留白不被逐行色带切成条', () => {
+    // 真机形态：卡片身份 `is-callout-*` 挂在 `.block-content` 自身，正文在 `.block-text` 内。
+    // 卡片的 padding / 图标列不属于任何文字行盒，逐行量会漏掉它们。
+    document.body.innerHTML =
+      '<div class="block-root-list"><div data-block-id="b0" data-i="0" data-h="72">' +
+      '<div class="block-content is-callout-warn">' +
+      '<button class="callout-tone-btn" type="button"></button>' +
+      '<div class="block-text"><span>第一行<br>第二行<br>第三行</span></div>' +
+      '</div></div></div>'
+    const el = document.querySelector<HTMLElement>('[data-block-id="b0"]')!
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 72 }])
   })
 
   test('图片块：不铺色带（选中态由 ImageRender 描边表达）', () => {

@@ -221,25 +221,43 @@ async function buildWithImage(page: Page) {
 async function expectBandsFollowBlocks(page: Page, phase: string) {
   const { expected, overlay } = await page.evaluate(() => {
     interface Rect { left: number; top: number; width: number; height: number }
-    const blocks = Array.from(document.querySelectorAll('.block.cb-selected'))
+    const allBlocks = Array.from(document.querySelectorAll<HTMLElement>('.block[data-block-id]'))
+    const selected = new Set(allBlocks.filter(el => el.classList.contains('cb-selected')))
     const overlay = Array.from(document.querySelectorAll('.block-selection-rect')).map(el => {
       const r = el.getBoundingClientRect()
       return { left: r.left, top: r.top, width: r.width, height: r.height }
     })
     const expected: Rect[] = []
-    for (const el of blocks) {
-      if (!(el instanceof HTMLElement) || el.querySelector('.image-block')) continue
+    const rowBoxOf = (el: HTMLElement) => {
+      const row = el.querySelector<HTMLElement>(':scope > .block-row')
+      const box = row?.getBoundingClientRect()
+      return box && box.height > 0 ? box : el.getBoundingClientRect()
+    }
+    const selectionInsetOfNeighbor = (el: HTMLElement, delta: number) => {
+      const neighbor = allBlocks[allBlocks.indexOf(el) + delta]
+      if (!neighbor || !selected.has(neighbor) || !(rowBoxOf(neighbor).height > 0)) return 0
+      return neighbor.querySelector('.image-block') ? 4 : 2
+    }
+    for (const el of selected) {
+      if (el.querySelector('.image-block')) continue
       const content = el.querySelector<HTMLElement>(':scope > .block-row .block-content')
       const textHost = el.querySelector<HTMLElement>('.block-text')
       if (!content || !textHost) continue
       const range = document.createRange()
       range.selectNodeContents(textHost)
-      const lines = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0)
-      if (!lines.length) continue
+      const rawLines = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0)
+      if (!rawLines.length) continue
+      const lines = rawLines.filter((line, i) => i === 0 || Math.abs(line.top - rawLines[i - 1].top) > 1)
       const col = content.getBoundingClientRect()
-      const height = Math.max(...lines.map(r => r.height))
-      for (const line of lines) {
-        expected.push({ left: col.left, top: line.top, width: col.width, height })
+      const rowBox = rowBoxOf(el)
+      const topInset = selectionInsetOfNeighbor(el, -1)
+      const bottomInset = selectionInsetOfNeighbor(el, 1)
+      const height = Math.max(...rawLines.map(r => r.height))
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        const top = i === 0 && topInset > 0 ? rowBox.top + topInset : line.top
+        const bottom = i === lines.length - 1 && bottomInset > 0 ? rowBox.bottom - bottomInset : line.top + height
+        expected.push({ left: col.left, top, width: col.width, height: bottom - top })
       }
     }
     return { expected, overlay }
@@ -250,7 +268,8 @@ async function expectBandsFollowBlocks(page: Page, phase: string) {
       Math.abs(got.left - want.left) <= 1 &&
       Math.abs(got.top - want.top) <= 1 &&
       Math.abs(got.width - want.width) <= 1 &&
-      Math.abs(got.height - want.height) <= 1,
+      // 相邻块间隙最多让色带让出 4px；行盒本身仍有分数像素，高度容差略放宽。
+      Math.abs(got.height - want.height) <= 2,
     )
     expect(hit, `${phase}: 色带未贴住 block（期望 ${JSON.stringify(want)}，实际 ${JSON.stringify(overlay)}）`).toBe(true)
   }

@@ -442,6 +442,29 @@ export function mergeSelectionRects(rects: SelectionRect[], eps = 0.5): Selectio
   return out
 }
 
+/**
+ * 块选区相邻间隙：只在面向相邻选中块的一侧内缩，选区段外缘保持原始行带。
+ *
+ * 间隙取设计网格的 --space-1（4px）。两个有色带的块各让出 2px；相邻块是图片（只有
+ * 描边、没有色带）时，由当前块让出完整 4px。多行块只调整首行上缘和末行下缘，
+ * 内部行距不变；卡片类块虽然整块铺色，也遵循同一条外缘规则。
+ */
+export function applyBlockSelectionGaps(
+  rects: SelectionRect[],
+  rowBox: Pick<DOMRect, 'top' | 'bottom'>,
+  topInset: number,
+  bottomInset: number,
+): SelectionRect[] {
+  const out: SelectionRect[] = []
+  for (let i = 0; i < rects.length; i++) {
+    const rect = rects[i]
+    const top = i === 0 && topInset > 0 ? rowBox.top + topInset : rect.top
+    const bottom = i === rects.length - 1 && bottomInset > 0 ? rowBox.bottom - bottomInset : rect.top + rect.height
+    if (bottom > top) out.push({ ...rect, top, height: bottom - top })
+  }
+  return out
+}
+
 /** 单个矩形四个角是否暴露：只有暴露角才给圆角（见 `exposedRectCorners`） */
 export interface RectCorners {
   tl: boolean
@@ -500,6 +523,8 @@ const EMPTY_LINE_BAND_WIDTH = 8
  * - `.cm-editor` 代码块、`img/.image-block` 图片、`video/canvas` 媒体
  * - `.embed-card` 嵌入卡片、`.web-link` 网页链接卡、`.query-block` 查询块（内部是 TableView，
  *   不带表格的 `data-text-atomic`）、`.table-scroll` 表格滚动容器
+ * - 高亮块（callout）：`is-callout-*` 挂在内容区根**自身**上，`querySelector` 查不到，
+ *   由 `hasEmbeddedContent` 单独判（多行文本逐行量会漏掉卡片上下留白，色带被切成条）
  *
  * 列表里所有容器都是**块级卡片**：即使 web-link 退化成行内 chip，整块口径与行带同高，
  * 不会撑出色块。
@@ -518,6 +543,8 @@ const EMBEDDED_CONTENT_SELECTOR = [
 
 /** 块内容区是否有内嵌可见内容（卡片类 / 媒体 / 代码块）：这类块按内容区整块铺色带 */
 function hasEmbeddedContent(root: HTMLElement): boolean {
+  // 高亮块的卡片身份就挂在内容区根上，`querySelector` 只查后代，匹配不到自身
+  if (root.matches('[class*="is-callout-"]')) return true
   return root.querySelector(EMBEDDED_CONTENT_SELECTOR) !== null
 }
 
