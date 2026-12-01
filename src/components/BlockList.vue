@@ -1363,6 +1363,7 @@ const {
   scheduleHide: hideChipToolbar,
   hide: hideChipToolbarNow,
   setRangeSelectionActive: setChipRangeSelection,
+  setBlockSelectionActive: setChipBlockSelection,
 } = useWebLinkChipToolbar()
 
 function onChipMouseOver(e: MouseEvent): void {
@@ -1438,7 +1439,8 @@ function syncBlockSelectionObserver() {
   for (const el of targets) blockSelectionObserver.observe(el)
 }
 
-watch(blockSelectionSignature, () => {
+watch(blockSelectionSignature, (signature) => {
+  setChipBlockSelection(!!signature)
   syncBlockSelectionObserver()
   scheduleBlockSelectionRefresh()
 }, { flush: 'post' })
@@ -1878,7 +1880,7 @@ onBeforeUnmount(() => {
   <div
     ref="rootEl"
     class="block-root-list"
-    :class="{ 'is-selection-dragging': isSelectionDragging }"
+    :class="{ 'is-selection-dragging': isSelectionDragging, 'has-block-selection': !!blockSelectionSignature }"
     @mousedown="handleBlankAreaMousedown"
     @click="handleBlankAreaClick"
   >

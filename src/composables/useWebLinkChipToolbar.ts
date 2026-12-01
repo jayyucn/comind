@@ -5,7 +5,7 @@ import { ref } from 'vue'
  *
  * 两种宿主共用一条悬浮条：
  * - `chip`：text 块正文里的 markdown 外链 `[标题](url)`，菜单四项（编辑/移除/切视图/复制）；
- * - `block`：卡片 / 预览视图的 web-link 块，菜单两项（切视图/复制）。
+ * - `block`：卡片 / 预览视图的 web-link 块，菜单三项（编辑/切视图/复制）。
  *
  * 定位由触发方传入视口坐标（chip 是 v-html 出来的裸 span，块是组件根元素）；
  * 状态放模块级 ref，使 BlockList 的事件委托与 WebLinkBlock 的 hover 都能驱动同一条。
@@ -45,15 +45,17 @@ const viewMenuOpen = ref(false)
  */
 let rangeSelectionActive = false
 
+/** 块选区活跃时同样让位：全选/多选状态下 hover 链接不应再弹出编辑菜单。 */
+let blockSelectionActive = false
+
 /**
- * 文本选区活跃 ⇒ 悬浮条让位。
+ * 文本或块选区活跃 ⇒ 悬浮条让位。
  *
- * 选区存在时正文上方已经浮着 InlineFormatToolbar，两条浮条叠在同一段文字上互相遮挡，
- * 而选区的动作（加粗/颜色/加链接）与链接菜单毫无关系。块选区不在此列：那种状态没有
- * 浮条竞争，块内 hover 照旧浮出。
+ * 文本选区在正文上方已有 InlineFormatToolbar，两条浮条叠在同一段文字上互相遮挡；
+ * 块选区则需要保持干净的批量操作态，避免 hover 到链接时浮出与块选区无关的菜单。
  */
-function textSelectionActive(): boolean {
-  if (rangeSelectionActive) return true
+function selectionActive(): boolean {
+  if (rangeSelectionActive || blockSelectionActive) return true
   // 单块内的拖选读 DOM 真实选区（TipTap 与本项目渲染态都用原生 selection）
   const sel = window.getSelection()
   return !!sel && sel.rangeCount > 0 && !sel.isCollapsed
@@ -62,7 +64,7 @@ function textSelectionActive(): boolean {
 export function useWebLinkChipToolbar() {
   function show(next: WebLinkToolbarTarget): void {
     if (pinned) return
-    if (textSelectionActive()) return
+    if (selectionActive()) return
     if (hideTimer) {
       clearTimeout(hideTimer)
       hideTimer = undefined
@@ -120,6 +122,12 @@ export function useWebLinkChipToolbar() {
     rangeSelectionActive = active
   }
 
+  /** 块选区由 BlockList 同步进来；进入块选区时立即收起已打开的链接浮条。 */
+  function setBlockSelectionActive(active: boolean): void {
+    blockSelectionActive = active
+    if (active) hide()
+  }
+
   return {
     target,
     show,
@@ -129,7 +137,8 @@ export function useWebLinkChipToolbar() {
     setPinned,
     isFor,
     viewMenuOpen,
-    textSelectionActive,
+    selectionActive,
     setRangeSelectionActive,
+    setBlockSelectionActive,
   }
 }

@@ -172,6 +172,9 @@ The user's currently active selected state. At any moment it is exactly one of *
 ### Block Selection (块选区)
 A set of Block ids selected as whole units, entered by dragging from the property strip / field band beneath a block (whole-row multi-select), or `Ctrl+Shift+A` (all blocks on the page); image and divider blocks select on plain click. `Ctrl/Cmd+Click` no longer toggles block selection. Powers block-level copy/paste/cut/delete (ADR-0025/0026; cut semantics per ADR-0035 D8). Distinct from **Text Range**. See ADR-0035 (D2/D6). _Avoid_: 多块选择, multi-select, 整块选择.
 
+### Web Link Block (网页链接块)
+A Block whose source content is an external HTTP(S) URL and whose presentation is derived from that URL. Link and title presentations are text chips; card and preview presentations are web-link blocks. Editing changes only the URL; derived metadata is refreshed while the current presentation is preserved. See ADR-0067. _Avoid_: bookmark, embed card.
+
 ### Text Range (文本选区)
 A contiguous text range spanning multiple Blocks, bounded by two char positions — each a `{ blockId, offset }` into that block's raw content — with everything between them in document order selected, like a word processor. Created by dragging across block content, or by Shift+Click (extends an existing range's head to the clicked position; with no existing range, starts one from the caret). Powers text copy and keyboard deletion (Backspace/Delete trim the two endpoints by character and merge them into one block, removing middle blocks entirely; endpoints of non-text types are left intact) and cut. Distinct from **Block Selection**; the two are mutually exclusive. See ADR-0035 (D5/D8/D10). _Avoid_: 文字选择, selection range, 文本选择.
 

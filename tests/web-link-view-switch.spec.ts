@@ -58,7 +58,7 @@ test('四项视图在 chip 与卡片之间都能切换', async ({ page }) => {
   await pickView(page, '.web-link-chip', '标题视图')
   expect((await state(page)).chips).toEqual(['feishu.cn'])
 
-  await pickView(page, '.web-link-chip', '卡片视图')
+  await pickView(page, '.web-link-chip:not(.pm-prefix-hidden)', '卡片视图')
   const card = await state(page)
   expect(card.cards).toBe(1)
   // 原 text 块不能留下重复的 chip
@@ -87,4 +87,80 @@ test('编辑态切视图后不被编辑器回写覆盖', async ({ page }) => {
   await page.keyboard.press('Escape')
   await wait(600)
   expect((await state(page)).chips).toEqual(['https://www.feishu.cn/docx/abc'])
+})
+
+test('块全选时收起悬浮条且 hover 不重开，清空选区后恢复', async ({ page }) => {
+  await boot(page)
+  await page.keyboard.insertText('[飞书文档](https://www.feishu.cn/docx/abc)')
+  await wait(500)
+  await pickView(page, '.web-link-chip:not(.pm-prefix-hidden)', '卡片视图')
+
+  const card = page.locator('.web-link.is-card')
+  await card.hover()
+  await expect(page.locator('.wl-toolbar')).toBeVisible()
+
+  await page.locator('.block').first().click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+Shift+A')
+  await expect(page.locator('.block.cb-selected')).toHaveCount(1)
+  await expect(page.locator('.block-entry-icon')).toBeHidden()
+  await expect(page.locator('.wl-toolbar')).toHaveCount(0)
+
+  await page.mouse.move(0, 0)
+  await card.hover()
+  await wait(400)
+  await expect(page.locator('.wl-toolbar')).toHaveCount(0)
+
+  await page.locator('.block').first().click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.block.cb-selected')).toHaveCount(0)
+  await page.mouse.move(0, 0)
+  await card.hover()
+  await expect(page.locator('.block-entry-icon')).toBeVisible()
+  await expect(page.locator('.wl-toolbar')).toBeVisible()
+})
+
+async function openBlockLinkEditor(page: Page, host: string) {
+  await page.locator(host).first().hover()
+  await wait(400)
+  await page.locator('.wl-toolbar-btn', { hasText: '编辑链接' }).click()
+  await expect(page.locator('.wl-edit')).toBeVisible()
+  await expect(page.locator('.wl-edit-input')).toHaveCount(1)
+}
+
+test('卡片块：浮条编辑链接可取消，确认后保留卡片并刷新 URL', async ({ page }) => {
+  await boot(page)
+  await page.keyboard.insertText('[飞书文档](https://www.feishu.cn/docx/abc)')
+  await wait(500)
+  await pickView(page, '.web-link-chip:not(.pm-prefix-hidden)', '卡片视图')
+
+  await openBlockLinkEditor(page, '.web-link.is-card')
+  await expect(page.locator('.web-link.is-card')).toBeVisible()
+  await page.locator('.wl-edit-input').press('Escape')
+  await expect(page.locator('.web-link.is-card')).toBeVisible()
+  await expect(page.locator('.wl-card-domain')).toContainText('feishu.cn')
+
+  await openBlockLinkEditor(page, '.web-link.is-card')
+  await page.locator('.wl-edit-input').fill('https://example.com/updated')
+  await page.locator('.wl-edit-input').press('Enter')
+
+  await expect(page.locator('.web-link.is-card')).toBeVisible()
+  await expect(page.locator('.wl-edit')).toHaveCount(0)
+  await expect(page.locator('.wl-card-domain')).toContainText('example.com')
+})
+
+test('预览块：浮条编辑链接后保留预览并更新 iframe URL', async ({ page }) => {
+  await boot(page)
+  await page.keyboard.insertText('[飞书文档](https://www.feishu.cn/docx/abc)')
+  await wait(500)
+  await pickView(page, '.web-link-chip:not(.pm-prefix-hidden)', '预览视图')
+
+  await openBlockLinkEditor(page, '.web-link.is-preview')
+  await expect(page.locator('.web-link.is-preview')).toBeVisible()
+  await page.locator('.wl-edit-input').fill('https://example.com/updated')
+  await page.locator('.wl-edit-input').press('Enter')
+
+  await expect(page.locator('.web-link.is-preview')).toBeVisible()
+  await expect(page.locator('.wl-edit')).toHaveCount(0)
+  await expect(page.locator('.wl-preview-frame')).toHaveAttribute('src', 'https://example.com/updated')
 })

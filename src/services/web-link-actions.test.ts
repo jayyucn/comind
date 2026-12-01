@@ -9,7 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useBlockStore } from '../stores/blocks'
 import { readWebLink, webLinkNeedsFetch } from '../utils/web-link'
-import { applyFetchedChipMeta, convertCardToChip, convertChipToCard, switchChipTextView } from './web-link-actions'
+import { applyFetchedChipMeta, convertCardToChip, convertChipToCard, editWebLinkBlockUrl, switchChipTextView } from './web-link-actions'
 
 const URL_ = 'https://www.doubao.com/chat/123'
 const PAGE = 'page-1'
@@ -207,5 +207,37 @@ describe('chip → 卡片：种子标题不得冒充抓取结果', () => {
 
   it('抓取失败过（带 error）不自动重抓：留给卡片的「重试」', () => {
     expect(webLinkNeedsFetch(URL_, { title: '豆包对话', error: 'timeout' })).toBe(false)
+  })
+})
+
+describe('editWebLinkBlockUrl（悬浮条编辑 block URL）', () => {
+  it('更新 URL、清空旧元数据并保留当前视图', async () => {
+    const store = useBlockStore()
+    const block = await store.createBlock({
+      pageId: PAGE,
+      content: URL_,
+      type: 'web-link',
+      format: { link: { view: 'preview', meta: { title: '旧标题', domain: 'doubao.com' } } },
+    })
+
+    await expect(editWebLinkBlockUrl(block.id, 'https://example.com/updated')).resolves.toBe(true)
+    const after = store.getBlock(block.id)!
+    const settings = readWebLink(after.format)
+    expect(after.content).toBe('https://example.com/updated')
+    expect(settings.view).toBe('preview')
+    expect(settings.meta).toBeNull()
+  })
+
+  it('URL 未变化时不写回、不清空现有元数据', async () => {
+    const store = useBlockStore()
+    const block = await store.createBlock({
+      pageId: PAGE,
+      content: URL_,
+      type: 'web-link',
+      format: { link: { view: 'card', meta: { title: '豆包对话' } } },
+    })
+
+    await expect(editWebLinkBlockUrl(block.id, URL_)).resolves.toBe(false)
+    expect(readWebLink(store.getBlock(block.id)!.format).meta?.title).toBe('豆包对话')
   })
 })

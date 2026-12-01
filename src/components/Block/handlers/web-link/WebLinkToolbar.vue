@@ -4,7 +4,7 @@
  *
  * 菜单按宿主分集：
  * - chip（text 块里的 `[标题](url)`）：编辑链接 | 移除链接 | 视图切换 | 复制原始链接；
- * - block（卡片/预览的 web-link 块）：视图切换 | 复制原始链接。
+ * - block（卡片/预览的 web-link 块）：编辑链接（悬浮条内改 URL）| 视图切换 | 复制原始链接。
  *
  * 视图切换在本条内展开（不套第二层浮层），避免二级 Teleport 的定位抖动。
  */
@@ -15,6 +15,7 @@ import { useWebLinkChipToolbar } from '../../../../composables/useWebLinkChipToo
 import {
   copyWebLinkUrl,
   editChipLink,
+  editWebLinkBlockUrl,
   ensureChipTitle,
   removeChipLink,
   switchWebLinkView,
@@ -31,7 +32,7 @@ import {
 } from '../../../../utils/web-link'
 import { chipAliasForView, chipMetaTitleOf, findWebLinkChip, webLinkChipMarkdown } from '../../../../utils/web-link-chip'
 
-const { target, hide, cancelHide, scheduleHide, setPinned, viewMenuOpen, textSelectionActive } = useWebLinkChipToolbar()
+const { target, hide, cancelHide, scheduleHide, setPinned, viewMenuOpen, selectionActive } = useWebLinkChipToolbar()
 
 const editing = ref(false)
 const draftTitle = ref('')
@@ -52,10 +53,10 @@ function chipViewOf(t: { title: string; url: string }): WebLinkView {
   return t.title === t.url ? 'link' : 'title'
 }
 
-/** 链接视图下标题 = URL 无信息量，编辑弹层隐藏标题行（标题不可改，ADR-0067） */
+/** block 只改 URL；chip 的链接视图下标题也与 URL 重复，因此都隐藏标题行。 */
 const hideTitleRow = computed(() => {
   const t = target.value
-  return !!t && isChip.value && chipViewOf(t) === 'link'
+  return !!t && (!isChip.value || chipViewOf(t) === 'link')
 })
 
 async function run(action: () => unknown | Promise<unknown>): Promise<void> {
@@ -78,14 +79,14 @@ function onToolbarLeave(): void {
 }
 
 async function openEdit(): Promise<void> {
-  if (!isChip.value || !target.value) return
+  if (!target.value) return
   editing.value = true
   setPinned(true)
   // 两行都带值：链接视图下标题就等于 URL，留空会让「文本」行看起来没内容可改
   draftTitle.value = target.value.title
   draftUrl.value = target.value.url
   await nextTick()
-  // 链接视图下标题行隐藏，焦点落到链接输入框
+  // block 与 chip 链接视图都只显示 URL 输入框
   ;(titleInputEl.value ?? urlInputEl.value)?.focus()
   ;(titleInputEl.value ?? urlInputEl.value)?.select()
 }
@@ -117,7 +118,7 @@ watch(editing, (on) => {
  */
 function onSelectionChange(): void {
   if (!target.value) return
-  if (textSelectionActive()) hide()
+  if (selectionActive()) hide()
 }
 
 onMounted(() => document.addEventListener('selectionchange', onSelectionChange))
@@ -133,16 +134,20 @@ onBeforeUnmount(() => {
 
 async function commitEdit(): Promise<void> {
   const t = target.value
-  if (!t || !isChip.value) return
+  if (!t) return
   const url = draftUrl.value.trim()
   if (!/^https?:\/\//.test(url)) return
   const title = draftTitle.value.trim() || url
   await run(async () => {
-    if (replaceActiveChip(t.blockId, { url: t.url, title: t.title }, webLinkChipMarkdown(title, url))) {
-      await flushActiveChipBlock(t.blockId)
+    if (isChip.value) {
+      if (replaceActiveChip(t.blockId, { url: t.url, title: t.title }, webLinkChipMarkdown(title, url))) {
+        await flushActiveChipBlock(t.blockId)
+        return
+      }
+      await editChipLink(t.blockId, { url: t.url, title: t.title }, title, url)
       return
     }
-    await editChipLink(t.blockId, { url: t.url, title: t.title }, title, url)
+    await editWebLinkBlockUrl(t.blockId, url)
   })
 }
 
@@ -256,7 +261,6 @@ async function switchTo(view: WebLinkView): Promise<void> {
 
         <template v-else>
           <button
-            v-if="isChip"
             type="button"
             class="wl-toolbar-btn"
             title="编辑链接"

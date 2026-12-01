@@ -7,7 +7,7 @@
 import { useWebLinkSettings } from '../composables/useWebLinkSettings'
 import { useBlockStore } from '../stores/blocks'
 import { useEditorStore } from '../stores/editor'
-import { DEFAULT_PREVIEW_HEIGHT, domainOf, isPlaceholderWebLinkTitle, patchWebLink, WEB_LINK_TYPE, type WebLinkView } from '../utils/web-link'
+import { DEFAULT_PREVIEW_HEIGHT, domainOf, isPlaceholderWebLinkTitle, patchWebLink, WEB_LINK_TYPE, webLinkUrlOf, type WebLinkView } from '../utils/web-link'
 import { chipAliasForView, chipMetaTitleOf, findWebLinkChip, findWebLinkChips, replaceWebLinkChip, webLinkChipMarkdown, webLinkChipOnly } from '../utils/web-link-chip'
 import { patchChipRewrite, splitChipSegments } from '../utils/web-link-segments'
 import { flushActiveChipBlock } from './web-link-editor-actions'
@@ -78,6 +78,18 @@ export async function copyWebLinkUrl(url: string): Promise<void> {
     document.execCommand('copy')
     ta.remove()
   }
+}
+
+/** 编辑 web-link block 的 URL：保留当前视图，清空旧元数据交由渲染层刷新。 */
+export async function editWebLinkBlockUrl(blockId: string, url: string): Promise<boolean> {
+  const store = useBlockStore()
+  const block = store.getBlock(blockId)
+  if (!block || block.type !== WEB_LINK_TYPE) return false
+  const next = webLinkUrlOf(url)
+  if (!next || next === block.content.trim()) return false
+  await store.updateBlockContent(blockId, next)
+  await store.updateBlockFormat(blockId, patchWebLink(store.getBlock(blockId)?.format, { meta: null }))
+  return true
 }
 
 /** chip → 卡片/预览：拆旧建新（块内前后文本各拆成独立块） */

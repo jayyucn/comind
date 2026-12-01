@@ -15,6 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useWebLinkChipToolbar } from '../../../../composables/useWebLinkChipToolbar'
 import { useWebLinkPanelReveal, useWebLinkSettings } from '../../../../composables/useWebLinkSettings'
+import { editWebLinkBlockUrl } from '../../../../services/web-link-actions'
 import { fetchWebLinkMeta } from '../../../../services/web-link-meta'
 import { useBlockStore } from '../../../../stores/blocks'
 import { assetStorage } from '../../../../utils/asset'
@@ -115,6 +116,12 @@ onMounted(() => {
   if (needsFetch.value && autoFetch.value) void runFetch()
 })
 
+// 监控「是否需要抓取」而不是 URL：动作层先写 content、再清 meta，
+// 只看 URL 会在旧 meta 尚未清空时误判为已抓取，随后 meta 清空也不会再次触发。
+watch(needsFetch, (needed) => {
+  if (needed && url.value && autoFetch.value) void runFetch()
+})
+
 // ── 原地改址（链接/标题视图）──
 const editing = ref(false)
 const draft = ref('')
@@ -134,10 +141,7 @@ async function commitEdit(): Promise<void> {
   const next = webLinkUrlOf(draft.value)
   editing.value = false
   if (!next || next === url.value) return
-  // 改址等于换了一个网页：旧元数据全部作废，重新抓
-  await blockStore.updateBlockContent(props.blockId, next)
-  await blockStore.updateBlockFormat(props.blockId, patchWebLink(blockStore.getBlock(props.blockId)?.format, { meta: null }))
-  if (autoFetch.value) void runFetch()
+  await editWebLinkBlockUrl(props.blockId, next)
 }
 
 // ── 预览高度（拖拽 + 持久化）──

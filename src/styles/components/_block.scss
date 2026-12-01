@@ -85,6 +85,11 @@
 // 中心即首行中线。长块（表格/查询/代码/图片）不再让 dot 飘到整块垂直中线。
 // --block-entry-top 供有内边距的类型（table 16px / query 8px）把入口压到表头行上，
 // 由 handler 的 entryTop 输出，外壳写在 .block 上。
+.block-root-list.has-block-selection .block-bullet {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .block-bullet {
   position: relative;
   flex-shrink: 0;

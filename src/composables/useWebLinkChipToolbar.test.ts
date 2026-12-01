@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { useWebLinkChipToolbar, type WebLinkToolbarTarget } from './useWebLinkChipToolbar'
 
 /**
- * 文本选区优先于 web-link 悬浮条：选区在时正文上方已有 InlineFormatToolbar，
- * 两条浮条叠在同一段文字上互相遮挡。块选区不参与判定（那种状态没有浮条竞争）。
+ * 文本/块选区优先于 web-link 悬浮条：文本选区避免与 InlineFormatToolbar 重叠，
+ * 块选区则保持干净的批量操作态，hover 链接不再浮出编辑菜单。
  */
 
 const TARGET: WebLinkToolbarTarget = {
@@ -27,9 +27,10 @@ function mockSelection(active: boolean): void {
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  const { hide, setRangeSelectionActive } = useWebLinkChipToolbar()
+  const { hide, setRangeSelectionActive, setBlockSelectionActive } = useWebLinkChipToolbar()
   hide()
   setRangeSelectionActive(false)
+  setBlockSelectionActive(false)
 })
 
 describe('useWebLinkChipToolbar', () => {
@@ -45,6 +46,22 @@ describe('useWebLinkChipToolbar', () => {
     const { show, target } = useWebLinkChipToolbar()
     show(TARGET)
     expect(target.value).toBeNull()
+  })
+
+  test('块选区收起已打开浮条且不重开；清空后恢复', () => {
+    mockSelection(false)
+    const { show, target, setBlockSelectionActive } = useWebLinkChipToolbar()
+    show(TARGET)
+    expect(target.value?.blockId).toBe('b1')
+
+    setBlockSelectionActive(true)
+    expect(target.value).toBeNull()
+    show(TARGET)
+    expect(target.value).toBeNull()
+
+    setBlockSelectionActive(false)
+    show(TARGET)
+    expect(target.value?.blockId).toBe('b1')
   })
 
   test('跨块选区由宿主标记，同样不浮出；选区消失后恢复', () => {
