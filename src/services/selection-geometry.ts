@@ -809,8 +809,13 @@ export function blockInkRects(blockEl: HTMLElement): SelectionRect[] {
 
   // 表格的 .block-content 还包含 .table-block 的上下 padding；块选区只染表格描边内盒，
   // 避免 Ctrl+A 选中 table block 或整页全选时色块越过描边、与普通块高度口径不一致。
+  // 仅认表格块自身（.table-block 内）的 .table-scroll：查询块内嵌 TableView 也有
+  // .table-scroll，但被 .query-block（max-height + overflow:hidden）视觉裁剪，它的
+  // getBoundingClientRect 是**裁剪前的全高布局盒**——拿它铺色带会越过卡片底部、把整页
+  // 拉出超长空白（2026-12-02 用户报告）。查询块落回下方 hasEmbeddedContent 分支，
+  // 量内容区整块（卡片盒本身就是裁剪后的真实占位）。
   const tableScroll = blockEl.querySelector<HTMLElement>('.table-scroll')
-  if (tableScroll) return boxRect(tableScroll.getBoundingClientRect())
+  if (tableScroll && tableScroll.closest('.table-block')) return boxRect(tableScroll.getBoundingClientRect())
 
   if (isAtomicTextBlock(blockEl) || hasEmbeddedContent(root)) return boxRect(box)
   if (isDividerBlock(root)) {

@@ -1271,7 +1271,9 @@ function refreshBlockSelection() {
   const rootRect = root.getBoundingClientRect()
   const rects: SelectionRect[] = []
   const rowBoxOf = (el: HTMLElement): DOMRect => {
-    const table = el.querySelector<HTMLElement>(':scope > .block-row .table-scroll')
+    // 只认表格块自身（.table-block 内）的 .table-scroll：查询块内嵌 TableView 的
+    // .table-scroll 被 .query-block 视觉裁剪，布局盒是裁剪前的全高，做不了行盒基准
+    const table = el.querySelector<HTMLElement>(':scope > .block-row .table-block .table-scroll')
     const tableBox = table?.getBoundingClientRect()
     if (tableBox && tableBox.height > 0) return tableBox
     const row = el.querySelector<HTMLElement>(':scope > .block-row')

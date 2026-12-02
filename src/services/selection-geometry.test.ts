@@ -730,6 +730,28 @@ describe('blockInkRects - 块选区的行带（贴文字行，不铺整块）', 
     expect(blockInkRects(el)).toEqual([{ left: 100, top: 8, width: 500, height: 120 }])
   })
 
+  test('查询块内嵌 TableView 的 .table-scroll 不走描边捷径：量被卡片裁剪后的内容区整块', () => {
+    // 真机形态：.query-block 以 max-height + overflow:hidden 视觉裁剪内嵌表格，
+    // 其内部 .table-scroll（overflow:visible）的 getBoundingClientRect 返回的是
+    // **裁剪前的全高布局盒**——拿它铺色带会越过卡片底部、把整页拉出超长空白
+    // （2026-12-02 用户报告：整页全选后底部多出一条远超内容的空白色块）。
+    // 只有表格块自身（.table-block 内）的 .table-scroll 才是描边内盒捷径的适用对象。
+    document.body.innerHTML =
+      '<div class="block-root-list"><div data-block-id="b0" data-i="0" data-h="560">' +
+      '<div class="block-content"><div class="query-block"><div class="lib-body">' +
+      '<div class="table-scroll"><table><tr><td>abc</td></tr></table></div>' +
+      '</div></div></div></div></div>'
+    const el = document.querySelector<HTMLElement>('[data-block-id="b0"]')!
+    const scroll = el.querySelector<HTMLElement>('.table-scroll')!
+    Object.defineProperty(scroll, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ left: 100, top: 8, width: 500, height: 2000, x: 100, y: 8, right: 600, bottom: 2008, toJSON: () => ({}) }),
+    })
+
+    // 色带 = 卡片盒（.block-content，560 高 = 视觉裁剪后的占位），不是 2000 的表格布局盒
+    expect(blockInkRects(el)).toEqual([{ left: 100, top: 0, width: 500, height: 560 }])
+  })
+
   // 卡片类块（embed / 网页链接 / 查询）同样是「内嵌可见内容」：卡片留白不属于任何文字行盒，
   // 只染字行会在卡片中间掏出缺口（与代码块同一类观感 bug）。用 data-h 造高卡片验证是整块。
   test.each([
