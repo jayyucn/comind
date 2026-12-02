@@ -872,3 +872,34 @@ describe('CodeMirrorEditor — 工具条 hover 态跨重挂载保持（激活不
     second.unmount()
   })
 })
+
+describe('CodeMirrorEditor — 点击坐标落光标（激活时鼠标就近插入）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('focusAtCoords 把光标落到 posAtCoords 命中的位置', async () => {
+    const wrapper = mountEditor({ readonly: false, content: 'line1\nline2\nline3' })
+    await flushPromises()
+    const view = (wrapper.vm as any).getEditor() as any
+    const spy = vi.spyOn(view, 'posAtCoords').mockReturnValue(9)
+
+    const vm = wrapper.vm as any
+    vm.focusAtCoords(123, 45)
+
+    expect(spy).toHaveBeenCalledWith({ x: 123, y: 45 })
+    expect(view.state.selection.main.head).toBe(9)
+  })
+
+  it('坐标落在文档外时回退到行尾（与 PM Editor.vue 同口径）', async () => {
+    const wrapper = mountEditor({ readonly: false, content: 'abc' })
+    await flushPromises()
+    const view = (wrapper.vm as any).getEditor() as any
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(null)
+
+    const vm = wrapper.vm as any
+    vm.focusAtCoords(1, 1)
+
+    expect(view.state.selection.main.head).toBe(3)
+  })
+})

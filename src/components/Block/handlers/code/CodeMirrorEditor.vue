@@ -554,6 +554,20 @@ function focus(pos?: number | 'start' | 'end') {
   }
 }
 
+/** 激活块时按点击坐标落光标（Block.focusActiveEditor 的「点击坐标」分支）。
+ *  CM 的 posAtCoords 收 viewport 坐标；null 表示点落在文档外（行号槽/留白），
+ *  回退行尾 —— 与 PM Editor.vue 的 focusAtCoords 同口径。 */
+function focusAtCoords(x: number, y: number) {
+  if (!view.value) return
+  const pos = view.value.posAtCoords({ x, y })
+  if (pos === null) {
+    focus('end')
+    return
+  }
+  view.value.focus()
+  view.value.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
+}
+
 /** 恢复一段选区（撤销/重做）：from === to 即为折叠光标。两端都钳进合法区间。 */
 function focusRange(from: number, to: number) {
   if (!view.value) return
@@ -574,7 +588,7 @@ function getEditor() {
   return view.value
 }
 
-defineExpose({ syncContent, focus, focusRange, getText, markSaved, getEditor })
+defineExpose({ syncContent, focus, focusAtCoords, focusRange, getText, markSaved, getEditor })
 </script>
 
 <template>
