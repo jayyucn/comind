@@ -19,7 +19,7 @@
  */
 import type { BlockClipboardOp, BlockClipPayload } from '../types/block'
 import { isDividerShortcut } from '../utils/divider'
-import { COMIND_BLOCK_MIME, deserializeClipboardPayload } from './block-clipboard'
+import { COMIND_BLOCK_MIME, deserializeClipboardPayload, readInternalPayloadJson } from './block-clipboard'
 import { parseGfmTable, parseHtmlTableData, parseTsvTable, tablePayload } from './table-paste-parse'
 
 // 内部剪贴板格式 MIME 的唯一来源在 block-clipboard（ADR-0025 D5）；此处转发供既有导入方使用
@@ -236,9 +236,15 @@ function mapListItem(li: Element): BlockClipPayload[] {
  * 3. 无可解析内容 → null。
  */
 export function resolveClipboardPayload(
-  getData: (mime: string) => string
+  getData: (mime: string) => string,
+  /** 已从异步 `navigator.clipboard.read()` 取到的内部载荷（real paste 事件拿不到自定义格式时由调用方预取） */
+  prefetchedInternalJson?: string,
 ): { blocks: BlockClipPayload[]; op: BlockClipboardOp; fromPageId: string | null } | null {
-  const internal = deserializeClipboardPayload(getData(COMIND_BLOCK_MIME))
+  // 内部格式的类型名有两种（`web ` 前缀 = 实际落盘名，裸 MIME = 旧载荷/其他环境）→ 统一在
+  // block-clipboard 里收口，这里不关心用哪一个。
+  const internal = deserializeClipboardPayload(
+    prefetchedInternalJson || readInternalPayloadJson(getData),
+  )
   if (internal) {
     return { blocks: internal.blocks, op: internal.op ?? 'copy', fromPageId: internal.fromPageId ?? null }
   }

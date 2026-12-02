@@ -16,13 +16,13 @@
  */
 import { computed, ref } from 'vue'
 
+import { propsRecordOf } from '../services/block-clip-properties'
 import { COMIND_BLOCK_MIME, serializeBlocks, writeClipboardPayload } from '../services/block-clipboard'
+import { collectPayloadIds, writeClipboardRefs } from '../services/clipboard-refs'
 import { useBlockStore } from '../stores/blocks'
 import { useFieldValueStore } from '../stores/fieldValue'
 import type { Block } from '../types/block'
-import type { FieldValue } from '../types/field-value'
 import { sortByDocumentOrderIds } from '../utils/block-helpers'
-import { decodeFieldValueData } from '../utils/field-value-codec'
 import { useBlockRelationshipCleanup } from './useBlockRelationshipCleanup'
 // 内部剪贴板格式 MIME 单一来源（ADR-0025 D5）；此处仅转发供既有导入方使用
 export { COMIND_BLOCK_MIME }
@@ -497,14 +497,34 @@ export function useCrossBlockSelection() {
    * 会被粘贴侧误判成剪切而把原文搬走。
    */
   async function copyToClipboard(op: 'cut' | 'copy' = 'copy') {
+    const roots = resolveClipRoots()
     const payload = serializeBlocks(
-      resolveClipRoots(),
+      roots,
       {
         resolveChildren: block => blockStore.getChildren(block.id),
-        resolveProperties: blockPropsRecord,
+        resolveProperties: block => {
+          const fieldValueStore = useFieldValueStore()
+          return propsRecordOf(block, fieldValueStore)
+        },
       },
       op,
     )
+    // 复制走 v3：剪贴板只落 id + 顺序，正文粘贴时按 id 回库取（ADR-0025 D5）。
+    // 剪切仍落完整载荷 —— 剪切的正文是「搬不动时回落新建」的材料（同一份剪贴板连粘两次、
+    // 跨库粘贴都会走到那条回落），只留 id 会让第二次粘贴直接失败。
+    if (op === 'copy') {
+      await writeClipboardRefs(
+        {
+          version: 3,
+          kind: 'block-refs',
+          op,
+          fromPageId: roots[0]?.pageId ?? null,
+          ids: collectPayloadIds(payload.blocks),
+        },
+        payload.blocks,
+      )
+      return
+    }
     await writeClipboardPayload(payload)
   }
 
@@ -526,25 +546,6 @@ export function useCrossBlockSelection() {
     return anchors
       .map(id => blockStore.blocks.find(b => b.id === id))
       .filter((b): b is Block => !!b && !isUnderAnchor(b))
-  }
-
-  /** 字段值随行（D11）：fieldValueStore 实时缓存优先，回退页面载入时的 on-block 快照 */
-  function blockPropsRecord(block: Block): Record<string, { value: string; type: string }> | null {
-    const fieldValueStore = useFieldValueStore()
-    let props: FieldValue[] = fieldValueStore.getBlockFieldValues(block.id)
-    if (props.length === 0 && block.properties && block.properties.length > 0) {
-      props = block.properties
-    }
-    if (props.length === 0) return null
-    const record: Record<string, { value: string; type: string }> = {}
-    for (const p of props) {
-      const value = decodeFieldValueData(p.value_json, p.value_type)
-      record[p.key] = {
-        value: typeof value === 'string' ? value : JSON.stringify(value),
-        type: p.value_type,
-      }
-    }
-    return record
   }
 
   async function deleteSelected() {

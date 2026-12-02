@@ -101,6 +101,8 @@ interface BlockClipboardPayload {
 
 1. 单测：载荷意图标记与归一化、搬移判据（含「块已不在内存」）、整组原子、降级回落、批次更新的跨页写入、两页快照配对。
 2. e2e（合成 paste 事件，剪贴板桩）：同 id 复活 + 内容回来 + 提示出现；`op: 'copy'` 得到新 id；同一份剪切载荷连粘两次第二次降级。
+   **但合成事件必须复刻真实形状**：自己拼的 `DataTransfer` 里塞自定义 MIME 会让「内部格式可用」这个前提虚假成立
+   （真实键盘只给 `text/plain` + `text/html`，见 D5）。合成事件只允许带这两种类型，内部载荷走异步 `read()`。
 3. 真机（Tauri 运行态）：真实 IPC `move_blocks`、提示文案、回收站状态、一次 `Ctrl+Z` 退回源页、`Ctrl+Y` 再搬回。
 >
 > **已知例外**。源页只有这一个块时，「每页至少留一块」闸门不会真删它（改为清空正文并保留），于是它仍是 live 状态 ⇒ 判据失败、回落新建，源页留一个空块、引用会断。这是闸门语义与搬移语义的固有冲突，接受为例外。
@@ -112,7 +114,41 @@ interface BlockClipboardPayload {
 - 写剪贴板时同时设置两种类型：
   - `application/x-comind-block` ← `BlockClipboardPayload` 的 JSON（`version: 2` 起带意图标记 `op`，见 D4b）；
   - `text/plain` ← 人类可读的缩进文本（现有 `content` + 2 空格缩进），便于粘到别的 App（如 Notepad）仍得可读文本。
-- **粘贴分发**：剪贴板含 `application/x-comind-block` → 走 block 粘贴（D13）；否则视为外部（D12）。
+- **类型名的落盘口径**：Chromium 系（含 Tauri 的 WebView2）在 `navigator.clipboard.write()` 里只接受
+  `text/plain`、`text/html`、`image/*` 与 **`web ` 前缀**的自定义格式；裸 MIME 会被拒成
+  `NotAllowedError: Type ... not supported on write`，结构化载荷随之丢失、只剩纯文本（非 text 块粘回来
+  全塌成文本，空内容的 query 块直接消失）。故落盘用 `web application/x-comind-block`，逻辑 MIME 仍是
+  `application/x-comind-block`；读取侧两种名字都认（带前缀优先），见 block-clipboard 的
+  `COMIND_CLIPBOARD_TYPE` / `readInternalPayloadJson`。
+- **读取侧的真实约束（实机取证）**：`web ` 前缀只解决了**写入**。真实键盘 `Ctrl+V` 时，
+  事件 `clipboardData.types` 实测只有 `text/plain` + `text/html`，两种名字 `getData` 都返回空串 ——
+  Chromium 不把自定义格式暴露给 paste 事件，它**只对同源异步 `navigator.clipboard.read()` 可见**
+  （实测能读到完整载荷，权限 `granted`）。因此内部/外部的判定不能依赖 MIME：
+  - 落盘时在 `text/html` 开头写标记 `<!--comind-clipboard:v2-->`（`COMIND_HTML_MARKER`，注释可穿过
+    Chromium 的 HTML 序列化）；
+  - 粘贴处理器先用事件里的 MIME，取不到时看 HTML 标记；命中标记则**同步 `preventDefault()`**
+    （`await` 之后再 preventDefault 已无效，默认粘贴会多插一遍），再 `await navigator.clipboard.read()`
+    取结构化载荷；
+  - 异步取数失败（无权限/未聚焦）→ 退回外部内容解析，不静默吞掉这次粘贴。
+  - 标记只加在落盘的那份 HTML 上，`payloadToHtml()` 保持纯渲染（外部粘贴面不受影响）。
+- **粘贴分发**：命中内部格式或 HTML 标记 → 走 block 粘贴（D13）；否则视为外部（D12）。
+- **载荷形态 v3（引用）：复制只落 id + 顺序**。`BlockClipRefPayload`
+  `{ version: 3, kind: 'block-refs', op, fromPageId, ids }`，`ids` 是**前序**（根在前、其子随后）。
+  粘贴侧 `resolveClipRefs` 按 id 回库取块，用 `parentId` 重建层级（父不在 `ids` 里者即为根）、
+  用 `ids` 的先后定同级次序，子树仍按库里的**完整子树**展开（D8/D10 不变）。
+  - 落盘：MIME 里放引用 JSON，`text/html` 首行放同一份 JSON 的注释
+    `<!--comind-clipboard:v3:{...}-->`，`text/plain` / HTML 正文仍按复制那一刻的森林渲染
+    （外部可读契约不受影响）。引用注释是**真实键盘粘贴唯一能同步拿到的通道** —— 命中它就不必
+    `await navigator.clipboard.read()`，连异步读的权限依赖也一并去掉。
+  - **语义变化（明确取舍）**：v2 是复制那一刻的**快照**，v3 取的是**粘贴那一刻**的库内容。
+    源块被删/被搬走 → 取不到，`resolveClipRefs` 返回空，调用方提示「源块已删除，无法粘贴」，
+    绝不粘出残缺子树。
+  - **剪切仍是 v2 完整载荷**：剪切的正文是「搬不动时回落新建」的材料（同一份剪贴板连粘两次、
+    跨库粘贴都会走到那条回落）；只留 id 会让第二次粘贴直接失败。搬移本身早就是按 id 做的（D4b），
+    载荷里的正文只在回落后才被用到。
+  - 为什么不给复制也建「临时克隆块」（备选）：那要多背三件产品问题 —— 克隆块的可见性过滤面
+    （搜索/反链/统计/字数/导出/回收站）、崩溃后的残留清理、复制是否进撤销栈。v1 不做，先把
+    「剪贴板只指向库」这条通路跑起来。
 - **为何不用纯内存 store（备选）**：内存 store 只能在应用内生效，跨进程/跨 App 丢失；自定义 MIME 是标准富剪贴板模式，既能区分内部/外部，又能让 `text/plain` 兜底保证外部可读。MIME 方案被采纳。
 
 ### D6：ID 与引用 = 一律重生成；仅重映射子树内部自引用

@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { parseExternalPaste, resolveClipboardForest, COMIND_BLOCK_MIME } from './external-paste-parse'
+import { parseExternalPaste, resolveClipboardForest, resolveClipboardPayload, COMIND_BLOCK_MIME } from './external-paste-parse'
 import type { BlockClipPayload } from '../types/block'
 
 function bullet(content: string, children: BlockClipPayload[] = []): BlockClipPayload {
@@ -237,6 +237,24 @@ describe('resolveClipboardForest — 粘贴分发决策', () => {
     expect(forest![0].content).toBe('内部块')
   })
 
+  test('命中带 `web ` 前缀的内部类型时同样走结构化载荷（Chromium 实际落盘名）', () => {
+    const payload = {
+      version: 2,
+      kind: 'blocks',
+      op: 'copy',
+      blocks: [
+        { content: '', type: 'image', format: { width: 434 }, properties: null, children: [] },
+        { content: '', type: 'query', format: {}, properties: null, children: [] },
+      ],
+    }
+    const forest = resolveClipboardForest(dataWith({
+      [`web ${COMIND_BLOCK_MIME}`]: JSON.stringify(payload),
+      'text/plain': '',
+    }))
+    expect(forest!.map(b => b.type)).toEqual(['image', 'query'])
+    expect(forest![0].format).toEqual({ width: 434 })
+  })
+
   test('内部 MIME JSON 损坏时回落外部解析', () => {
     const forest = resolveClipboardForest(dataWith({
       [COMIND_BLOCK_MIME]: '{broken json',
@@ -263,5 +281,38 @@ describe('resolveClipboardForest — 粘贴分发决策', () => {
       'text/plain': '文本',
     }))
     expect(forest!.map(b => b.content)).toEqual(['文本'])
+  })
+})
+
+describe('resolveClipboardPayload — 预取的内部载荷优先', () => {
+  function dataWith(map: Record<string, string>) {
+    return (mime: string) => map[mime] ?? ''
+  }
+
+  test('事件里没有自定义格式，但调用方已异步取到 → 走内部块载荷（含 op）', () => {
+    const prefetched = JSON.stringify({
+      version: 2,
+      kind: 'blocks',
+      op: 'cut',
+      fromPageId: 'p-src',
+      blocks: [bullet('剪切块')],
+    })
+    const resolved = resolveClipboardPayload(
+      dataWith({ 'text/plain': '剪切块' }),
+      prefetched,
+    )
+    expect(resolved!.blocks.map(b => b.content)).toEqual(['剪切块'])
+    expect(resolved!.op).toBe('cut')
+    expect(resolved!.fromPageId).toBe('p-src')
+  })
+
+  test('预取为空串 → 仍按事件里的自定义格式 / 外部内容判定', () => {
+    const resolved = resolveClipboardPayload(
+      dataWith({
+        [COMIND_BLOCK_MIME]: JSON.stringify({ version: 1, kind: 'blocks', blocks: [bullet('事件内的')] }),
+      }),
+      '',
+    )
+    expect(resolved!.blocks.map(b => b.content)).toEqual(['事件内的'])
   })
 })

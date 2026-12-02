@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { useBlockStore } from '../stores/blocks'
 import { useFieldValueStore } from '../stores/fieldValue'
-import { useCrossBlockSelection, COMIND_BLOCK_MIME } from './useCrossBlockSelection'
+import { useCrossBlockSelection } from './useCrossBlockSelection'
+import { COMIND_CLIPBOARD_TYPE } from '../services/block-clipboard'
 import { getCoreClient } from '../wasm/client'
 
 vi.mock('../storage/indexedDB', () => ({
@@ -659,7 +660,7 @@ describe('useCrossBlockSelection', () => {
     })
   })
 
-  describe('copyToClipboard（ADR-0025 结构化载荷）', () => {
+  describe('copyToClipboard（ADR-0025 结构化载荷 → v3 引用）', () => {
     let writeMock: ReturnType<typeof vi.fn>
     let writeTextMock: ReturnType<typeof vi.fn>
 
@@ -681,17 +682,23 @@ describe('useCrossBlockSelection', () => {
       vi.unstubAllGlobals()
     })
 
-    async function writtenPayload() {
-      const item = writeMock.mock.calls[0][0][0] as { items: Record<string, Blob> }
-      return JSON.parse(await item.items[COMIND_BLOCK_MIME].text())
+    function writtenItem() {
+      return writeMock.mock.calls[0][0][0] as { items: Record<string, Blob> }
+    }
+
+    async function writtenMimeJson() {
+      return JSON.parse(await writtenItem().items[COMIND_CLIPBOARD_TYPE].text())
     }
 
     async function writtenPlainText() {
-      const item = writeMock.mock.calls[0][0][0] as { items: Record<string, Blob> }
-      return item.items['text/plain'].text()
+      return writtenItem().items['text/plain'].text()
     }
 
-    test('写入结构化载荷（自定义 MIME JSON + text/plain 兜底）', async () => {
+    async function writtenHtml() {
+      return writtenItem().items['text/html'].text()
+    }
+
+    test('复制只落 id + 顺序：MIME 是 v3 引用，正文不进剪贴板', async () => {
       const selection = useCrossBlockSelection()
       const pageId = 'page-1'
 
@@ -704,57 +711,59 @@ describe('useCrossBlockSelection', () => {
       await selection.copyToClipboard()
 
       expect(writeMock).toHaveBeenCalledTimes(1)
-      const payload = await writtenPayload()
-      expect(payload.version).toBe(2)
-      expect(payload.kind).toBe('blocks')
-      // 默认意图是复制：Ctrl+C 绝不把块搬走（剪切才会带 op=cut + 源页）
-      expect(payload.op).toBe('copy')
-      expect(payload.fromPageId).toBeNull()
-      expect(payload.blocks).toHaveLength(2)
-      expect(payload.blocks[0].content).toBe('内容一')
-      expect(payload.blocks[0].type).toBe('code')
-      expect(payload.blocks[1].content).toBe('内容二')
+      const refs = await writtenMimeJson()
+      expect(refs.version).toBe(3)
+      expect(refs.kind).toBe('block-refs')
+      // 默认意图是复制：Ctrl+C 绝不把块搬走（剪切才会带 op=cut）
+      expect(refs.op).toBe('copy')
+      expect(refs.fromPageId).toBe(pageId)
+      expect(refs.ids).toEqual([block1.id, block2.id])
+      // 正文不随剪贴板走（v3 的核心：粘贴时按 id 回库取）
+      expect(refs.blocks).toBeUndefined()
+
+      // 外部可读文本仍在（ADR-0025 D5 契约）
       expect((await writtenPlainText()).split('\n')).toEqual(['内容一', '内容二'])
+      // text/html 首行是引用注释：真实键盘粘贴时唯一能同步拿到 id 的通道
+      const html = await writtenHtml()
+      expect(html.startsWith('<!--comind-clipboard:v3:')).toBe(true)
+      expect(html).toContain(block1.id)
     })
 
-    test('子树完整递归（后代未选中也随行，D10）', async () => {
+    test('子树完整递归：未选中的后代也进 ids（D10）', async () => {
       const selection = useCrossBlockSelection()
       const pageId = 'page-1'
 
       const parent = await blockStore.createBlock({ pageId, content: '父' })
-      await blockStore.createBlock({ pageId, content: '子', parentId: parent.id })
+      const child = await blockStore.createBlock({ pageId, content: '子', parentId: parent.id })
 
       selection.anchorIds.add(parent.id)
 
       await selection.copyToClipboard()
 
-      const payload = await writtenPayload()
-      expect(payload.blocks).toHaveLength(1)
-      expect(payload.blocks[0].children).toHaveLength(1)
-      expect(payload.blocks[0].children[0].content).toBe('子')
+      const refs = await writtenMimeJson()
+      // 前序：父在前、子随后 —— 粘贴侧靠 parentId 重建层级，靠这个顺序定同级次序
+      expect(refs.ids).toEqual([parent.id, child.id])
       // text/plain 保持缩进
       const lines = (await writtenPlainText()).split('\n')
       expect(lines[0]).toBe('父')
       expect(lines[1]).toMatch(/^\s+子/)
     })
 
-    test('折叠块的后代同样被复制（折叠只是视图状态）', async () => {
+    test('折叠块的后代同样进 ids（折叠只是视图状态）', async () => {
       const selection = useCrossBlockSelection()
       const pageId = 'page-1'
 
       const parent = await blockStore.createBlock({ pageId, content: '折叠父', format: { collapsed: true } })
-      await blockStore.createBlock({ pageId, content: '隐藏子', parentId: parent.id })
+      const hidden = await blockStore.createBlock({ pageId, content: '隐藏子', parentId: parent.id })
 
       selection.anchorIds.add(parent.id)
 
       await selection.copyToClipboard()
 
-      const payload = await writtenPayload()
-      const children = (payload.blocks[0].children as Array<{ content: string }>).map(c => c.content)
-      expect(children).toEqual(['隐藏子'])
+      expect((await writtenMimeJson()).ids).toEqual([parent.id, hidden.id])
     })
 
-    test('同时选中父子时森林根不重复（子并入父的 children）', async () => {
+    test('同时选中父子时 id 不重复', async () => {
       const selection = useCrossBlockSelection()
       const pageId = 'page-1'
 
@@ -766,60 +775,33 @@ describe('useCrossBlockSelection', () => {
 
       await selection.copyToClipboard()
 
-      const payload = await writtenPayload()
-      expect(payload.blocks).toHaveLength(1)
-      expect(payload.blocks[0].content).toBe('父')
-      expect(payload.blocks[0].children).toHaveLength(1)
-      expect(payload.blocks[0].children[0].id).toBe(child.id)
+      expect((await writtenMimeJson()).ids).toEqual([parent.id, child.id])
     })
 
-    test('字段值随行：fieldValueStore 实时缓存为权威（D11）', async () => {
-      const selection = useCrossBlockSelection()
-      const pageId = 'page-1'
-
-      const block = await blockStore.createBlock({ pageId, content: '带字段值' })
-      const fieldValueStore = useFieldValueStore()
-      fieldValueStore.fieldValuesByBlock.set(block.id, [{
-        id: 'p1', block_id: block.id, field_definition_id: 'fd-status', key: 'status',
-        value_json: 'Todo', value_type: 'string', seq: 0,
-        created_at: 0, updated_at: 0, version: 0, deleted_at: null
-      }])
-
-      selection.anchorIds.add(block.id)
-      await selection.copyToClipboard()
-
-      const payload = await writtenPayload()
-      expect(payload.blocks[0].properties).toEqual({ status: { value: 'Todo', type: 'string' } })
-    })
-
-    test('store 缓存为空时回退 on-block 载入快照', async () => {
-      const selection = useCrossBlockSelection()
-      const pageId = 'page-1'
-
-      const block = await blockStore.createBlock({ pageId, content: '快照字段值' })
-      const b = blockStore.blocks.find(x => x.id === block.id)!
-      b.properties = [{
-        id: 'p2', block_id: block.id, field_definition_id: 'fd-priority', key: 'priority',
-        value_json: 'high', value_type: 'string', seq: 0,
-        created_at: 0, updated_at: 0, version: 0, deleted_at: null
-      }]
-
-      selection.anchorIds.add(block.id)
-      await selection.copyToClipboard()
-
-      const payload = await writtenPayload()
-      expect(payload.blocks[0].properties).toEqual({ priority: { value: 'high', type: 'string' } })
-    })
-
-    test('空选区写入空森林与空文本', async () => {
+    test('空选区：ids 为空、纯文本为空', async () => {
       const selection = useCrossBlockSelection()
 
       await selection.copyToClipboard()
 
       expect(writeMock).toHaveBeenCalledTimes(1)
-      const payload = await writtenPayload()
-      expect(payload.blocks).toEqual([])
+      expect((await writtenMimeJson()).ids).toEqual([])
       expect(await writtenPlainText()).toBe('')
+    })
+
+    test('剪切仍落完整载荷（v2）：搬不动时要能回落新建', async () => {
+      const selection = useCrossBlockSelection()
+      const pageId = 'page-1'
+      const block = await blockStore.createBlock({ pageId, content: '要剪的' })
+
+      selection.anchorIds.add(block.id)
+      await selection.copyToClipboard('cut')
+
+      const payload = await writtenMimeJson()
+      expect(payload.version).toBe(2)
+      expect(payload.kind).toBe('blocks')
+      expect(payload.op).toBe('cut')
+      expect(payload.fromPageId).toBe(pageId)
+      expect(payload.blocks[0].content).toBe('要剪的')
     })
   })
 

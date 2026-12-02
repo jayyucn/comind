@@ -8,12 +8,19 @@ const {
   mockSaveBlockTree,
   mockSetProperty,
   mockGetProperties,
+  mockCloneQueryViewNamespace,
 } = vi.hoisted(() => ({
   mockInitCoreClient: vi.fn(),
   mockSaveBlockTree: vi.fn(),
   mockSetProperty: vi.fn(),
   mockGetProperties: vi.fn(),
+  mockCloneQueryViewNamespace: vi.fn().mockResolvedValue(undefined),
 }))
+
+vi.mock('../services/query-view-namespace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/query-view-namespace')>()
+  return { ...actual, cloneQueryViewNamespace: mockCloneQueryViewNamespace }
+})
 
 vi.mock('../wasm/client', () => ({
   initCoreClient: mockInitCoreClient,
@@ -215,5 +222,148 @@ describe('pasteBlocks（ADR-0025 D6/D7/D8/D11）', () => {
       expect(created[0].pos).toBeGreaterThan(anchor.pos)
       expect(created[0].pos).toBeLessThan(tail.pos)
     }
+  })
+})
+
+describe('pasteBlocks — 查询块命名视图随行（copy 换 id）', () => {
+  let useBlockStore: typeof import('./blocks').useBlockStore
+
+  beforeEach(async () => {
+    vi.resetModules()
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    mockCloneQueryViewNamespace.mockResolvedValue(undefined)
+    mockInitCoreClient.mockResolvedValue({
+      saveBlockTree: mockSaveBlockTree,
+      setFieldValue: mockSetProperty,
+      getFieldValues: mockGetProperties,
+      getPageWithBlocks: vi.fn().mockResolvedValue(null),
+      getBlocksByPage: vi.fn().mockResolvedValue([]),
+    })
+    mockSaveBlockTree.mockImplementation(async (updates: Array<{ id: string; content: string }>) => [
+      { id: updates[0].id, block: { id: updates[0].id, content: updates[0].content }, render_segments: [] },
+    ])
+    useBlockStore = (await import('./blocks')).useBlockStore
+  })
+
+  test('query 块副本把源命名空间克隆到新 id', async () => {
+    const store = useBlockStore()
+    const created = await store.pasteBlocks(
+      [payload('', [], { id: 'old-query-id', type: 'query' })],
+      { pageId: 'page-1' },
+    )
+
+    expect(created).toHaveLength(1)
+    expect(created[0].id).not.toBe('old-query-id')
+    expect(mockCloneQueryViewNamespace).toHaveBeenCalledWith('old-query-id', created[0].id)
+  })
+
+  test('非 query 块不触发克隆', async () => {
+    const store = useBlockStore()
+    await store.pasteBlocks(
+      [payload('文本', [], { id: 'old-text-id', type: 'text' })],
+      { pageId: 'page-1' },
+    )
+
+    expect(mockCloneQueryViewNamespace).not.toHaveBeenCalled()
+  })
+})
+
+describe('resolveClipRefs — v3 引用载荷回库取块', () => {
+  let useBlockStore: typeof import('./blocks').useBlockStore
+  let mockClient: { getPageWithBlocks: ReturnType<typeof vi.fn>; getBlocksByPage: ReturnType<typeof vi.fn> }
+
+  function refs(ids: string[], fromPageId: string | null = 'page-1') {
+    return { version: 3 as const, kind: 'block-refs' as const, op: 'copy' as const, fromPageId, ids }
+  }
+
+  beforeEach(async () => {
+    vi.resetModules()
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+
+    mockClient = {
+      getPageWithBlocks: vi.fn().mockResolvedValue(null),
+      getBlocksByPage: vi.fn().mockResolvedValue([]),
+    }
+    mockInitCoreClient.mockResolvedValue({
+      saveBlockTree: mockSaveBlockTree,
+      setFieldValue: mockSetProperty,
+      getFieldValues: mockGetProperties,
+      getPageWithBlocks: mockClient.getPageWithBlocks,
+      getBlocksByPage: mockClient.getBlocksByPage,
+      getBlock: vi.fn(),
+    })
+    mockSaveBlockTree.mockImplementation(async (updates: Array<{ id: string; content: string }>) => [
+      { id: updates[0].id, block: { id: updates[0].id, content: updates[0].content }, render_segments: [] },
+    ])
+    mockGetProperties.mockResolvedValue([])
+
+    useBlockStore = (await import('./blocks')).useBlockStore
+  })
+
+  test('按 id 取块并按 parentId 重建层级：父不在列表里时子就是根', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-1'
+    const parent = await store.createBlock({ pageId, content: '父' })
+    const child1 = await store.createBlock({ pageId, content: '子一', parentId: parent.id })
+    const child2 = await store.createBlock({ pageId, content: '子二', parentId: parent.id })
+
+    // 只选两个子块（父不在选区）→ 各自成根，顺序沿用载荷
+    const forest = await store.resolveClipRefs(refs([child2.id, child1.id]))
+
+    expect(forest.map(b => b.content)).toEqual(['子二', '子一'])
+    expect(forest.every(b => b.children.length === 0)).toBe(true)
+  })
+
+  test('选了父就带整棵子树（D10）：子不必在 ids 里', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-1'
+    const parent = await store.createBlock({ pageId, content: '父' })
+    await store.createBlock({ pageId, content: '子', parentId: parent.id })
+
+    const forest = await store.resolveClipRefs(refs([parent.id]))
+
+    expect(forest).toHaveLength(1)
+    expect(forest[0]!.content).toBe('父')
+    expect(forest[0]!.children.map(c => c.content)).toEqual(['子'])
+    expect(forest[0]!.id).toBe(parent.id)
+  })
+
+  test('父子都在 ids 里时子不重复成根', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-1'
+    const parent = await store.createBlock({ pageId, content: '父' })
+    const child = await store.createBlock({ pageId, content: '子', parentId: parent.id })
+
+    const forest = await store.resolveClipRefs(refs([parent.id, child.id]))
+
+    expect(forest).toHaveLength(1)
+    expect(forest[0]!.id).toBe(parent.id)
+    expect(forest[0]!.children).toHaveLength(1)
+  })
+
+  test('源块已删/取不到 → 空数组（调用方提示，不粘残缺子树）', async () => {
+    const store = useBlockStore()
+
+    const forest = await store.resolveClipRefs(refs(['ghost-1', 'ghost-2']))
+
+    expect(forest).toEqual([])
+  })
+
+  test('属性取自 fieldValue store 的实时缓存', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-1'
+    const block = await store.createBlock({ pageId, content: '带字段值' })
+    const { useFieldValueStore } = await import('./fieldValue')
+    useFieldValueStore().fieldValuesByBlock.set(block.id, [{
+      id: 'p1', block_id: block.id, field_definition_id: 'fd-status', key: 'status',
+      value_json: 'Todo', value_type: 'string', seq: 0,
+      created_at: 0, updated_at: 0, version: 0, deleted_at: null,
+    }])
+
+    const forest = await store.resolveClipRefs(refs([block.id]))
+
+    expect(forest[0]!.properties).toEqual({ status: { value: 'Todo', type: 'string' } })
   })
 })

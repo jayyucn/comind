@@ -1,10 +1,16 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   COMIND_BLOCK_MIME,
+  COMIND_CLIPBOARD_TYPE,
+  COMIND_HTML_MARKER,
   deserializeClipboardBlocks,
   deserializeClipboardPayload,
+  hasInternalClipboardHint,
+  normalizeClipboardTypeName,
   payloadToHtml,
   payloadToPlainText,
+  readInternalPayloadJson,
+  readOsClipboardInternalJson,
   serializeBlocks,
   writeClipboardPayload,
 } from './block-clipboard'
@@ -264,15 +270,34 @@ describe('writeClipboardPayload — 落盘与降级链', () => {
     return writeMock.mock.calls[0][0][0] as { items: Record<string, Blob> }
   }
 
-  test('双 MIME 写入：自定义 MIME JSON 载荷 + text/plain 缩进兜底', async () => {
+  test('结构化载荷写入：`web ` 前缀类型名 + text/plain / text/html 兜底', async () => {
     await writeClipboardPayload(payload)
 
     expect(writeMock).toHaveBeenCalledTimes(1)
-    expect(JSON.parse(await writtenItem().items[COMIND_BLOCK_MIME].text())).toEqual(payload)
+    // 裸 `application/x-comind-block` 会被 Chromium 以 NotAllowedError 拒掉（实测 WebView2），
+    // 落盘必须用 `web ` 前缀名，否则整条结构化载荷丢失、只剩纯文本。
+    expect(COMIND_CLIPBOARD_TYPE).toBe(`web ${COMIND_BLOCK_MIME}`)
+    expect(JSON.parse(await writtenItem().items[COMIND_CLIPBOARD_TYPE].text())).toEqual(payload)
     expect(await writtenItem().items['text/plain'].text()).toBe('块')
+    // 内部标记必须进 text/html：真实 Ctrl+V 的 clipboardData 只给 text/plain + text/html，
+    // 这是判断「本次粘贴源自本应用复制」的唯一同步线索。
+    expect(await writtenItem().items['text/html'].text()).toBe(COMIND_HTML_MARKER + payloadToHtml(payload))
   })
 
-  test('clipboard.write 失败 → 降级为 writeText（仅纯文本）', async () => {
+  test('`web ` 前缀类型不被接受 → 退回裸 MIME 再试一次', async () => {
+    writeMock
+      .mockRejectedValueOnce(new Error('Type web application/x-comind-block not supported on write'))
+      .mockResolvedValueOnce(undefined)
+
+    await writeClipboardPayload(payload)
+
+    expect(writeMock).toHaveBeenCalledTimes(2)
+    const second = writeMock.mock.calls[1][0][0] as { items: Record<string, Blob> }
+    expect(second.items[COMIND_BLOCK_MIME]).toBeDefined()
+    expect(writeTextMock).not.toHaveBeenCalled()
+  })
+
+  test('clipboard.write 两次都失败 → 降级为 writeText（仅纯文本）', async () => {
     writeMock.mockRejectedValue(new Error('write failed'))
 
     await writeClipboardPayload(payload)
@@ -293,5 +318,75 @@ describe('writeClipboardPayload — 落盘与降级链', () => {
     await writeClipboardPayload(payload)
 
     expect(execCommand).toHaveBeenCalledWith('copy')
+  })
+})
+
+describe('内部载荷类型名归一（`web ` 前缀）', () => {
+  test('两种类型名都归一到逻辑 MIME', () => {
+    expect(normalizeClipboardTypeName(COMIND_CLIPBOARD_TYPE)).toBe(COMIND_BLOCK_MIME)
+    expect(normalizeClipboardTypeName(COMIND_BLOCK_MIME)).toBe(COMIND_BLOCK_MIME)
+    expect(normalizeClipboardTypeName('text/plain')).toBeNull()
+  })
+
+  test('读取时带前缀名优先，回退裸名', () => {
+    const data: Record<string, string> = {
+      [COMIND_CLIPBOARD_TYPE]: '{"kind":"blocks","blocks":[]}',
+      [COMIND_BLOCK_MIME]: '{"kind":"blocks","blocks":[{"content":"旧"}]}',
+    }
+    expect(readInternalPayloadJson(t => data[t] ?? '')).toBe(data[COMIND_CLIPBOARD_TYPE])
+    expect(readInternalPayloadJson(t => (t === COMIND_CLIPBOARD_TYPE ? '' : data[t] ?? '')))
+      .toBe(data[COMIND_BLOCK_MIME])
+    expect(readInternalPayloadJson(() => '')).toBe('')
+  })
+})
+
+describe('real paste 的取数通路（事件里没有自定义格式）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  test('标记只认自家 HTML，外部 HTML 不命中', () => {
+    expect(hasInternalClipboardHint(`${COMIND_HTML_MARKER}<p>块</p>`)).toBe(true)
+    // Chromium 会把我们的 HTML 包进自己的骨架，标记仍在正文里
+    expect(hasInternalClipboardHint(`<html><body><!--StartFragment-->${COMIND_HTML_MARKER}<p>块</p>`)).toBe(true)
+    expect(hasInternalClipboardHint('<p>从别处复制</p>')).toBe(false)
+    expect(hasInternalClipboardHint('')).toBe(false)
+  })
+
+  test('异步 read 取到带前缀类型的载荷', async () => {
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        read: vi.fn().mockResolvedValue([
+          {
+            types: [COMIND_CLIPBOARD_TYPE, 'text/plain'],
+            getType: async (t: string) => new Blob([t === COMIND_CLIPBOARD_TYPE ? '{"blocks":[]}' : '块']),
+          },
+        ]),
+      },
+    })
+    await expect(readOsClipboardInternalJson()).resolves.toBe('{"blocks":[]}')
+  })
+
+  test('剪贴板里没有内部类型 → 空串（退回外部解析）', async () => {
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        read: vi.fn().mockResolvedValue([
+          { types: ['text/plain'], getType: async () => new Blob(['外部文本']) },
+        ]),
+      },
+    })
+    await expect(readOsClipboardInternalJson()).resolves.toBe('')
+  })
+
+  test('read 被拒（权限/未聚焦）→ 空串，不抛', async () => {
+    vi.stubGlobal('navigator', {
+      clipboard: { read: vi.fn().mockRejectedValue(new DOMException('denied', 'NotAllowedError')) },
+    })
+    await expect(readOsClipboardInternalJson()).resolves.toBe('')
+  })
+
+  test('无 read API → 空串', async () => {
+    vi.stubGlobal('navigator', {})
+    await expect(readOsClipboardInternalJson()).resolves.toBe('')
   })
 })

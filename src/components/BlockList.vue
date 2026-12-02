@@ -25,7 +25,13 @@ import { absorbTrailingBlock, ensureStack } from '../composables/useUndoHistory'
 import { linkCrossPageMove, runUndoOrRedo } from '../composables/useUndoRestore'
 import { useWebLinkChipToolbar } from '../composables/useWebLinkChipToolbar'
 import { CHIP_CREATED_EVENT } from '../extensions/WebLinkChipExtension'
-import { COMIND_BLOCK_MIME, resolveClipboardPayload } from '../services/external-paste-parse'
+import {
+  hasInternalClipboardHint,
+  readInternalPayloadJson,
+  readOsClipboardInternalJson,
+} from '../services/block-clipboard'
+import { parseRefsJson, readClipboardRefs } from '../services/clipboard-refs'
+import { resolveClipboardPayload } from '../services/external-paste-parse'
 import { onLayoutChange } from '../services/layout-change'
 import { ensureWikiLinkTargets, notifyCreatedPages } from '../services/paste-ensure-wiki-targets'
 import {
@@ -39,7 +45,7 @@ import { fetchAndApplyChipMeta } from '../services/web-link-actions'
 import { useBlockStore } from '../stores/blocks'
 import { useEditorStore } from '../stores/editor'
 import { usePageStore } from '../stores/pages'
-import type { Block, TreeNode } from '../types/block'
+import type { Block, BlockClipboardOp, BlockClipPayload, TreeNode } from '../types/block'
 import { type BlockAlign,blockAlignOf } from '../utils/block-align'
 import { sortByDocumentOrderIds } from '../utils/block-helpers'
 import { isDividerPayload } from '../utils/divider'
@@ -1070,16 +1076,52 @@ async function handleDocPaste(e: ClipboardEvent) {
     html: data.getData('text/html'),
   })
 
-  const payload = resolveClipboardPayload(mime => data.getData(mime))
+  // 真实键盘粘贴的取数顺序（实测结论，见 COMIND_REF_COMMENT_PREFIX / COMIND_HTML_MARKER）：
+  // 1. text/html 里带 v3 引用注释 → 复制出来的块引用（id + 顺序），**同步**就能判定并吞掉默认行为；
+  // 2. 事件 clipboardData 里直接带自定义格式 → 老环境/合成事件（v2 完整载荷或 v3 引用 JSON）；
+  // 3. 没有、但 html 带 v2 标记 → 本应用复制的整棵子树载荷，自定义格式只对异步
+  //    `navigator.clipboard.read()` 可见；`await` 之前必须同步 preventDefault，
+  //    否则默认粘贴已执行，文本会多插一遍；
+  // 4. 都没有 → 外部内容，走 HTML / 纯文本解析。
+  let refs = readClipboardRefs(mime => data.getData(mime))
+  let internalJson = ''
+  let defaultSwallowed = false
+  if (refs) {
+    e.preventDefault()
+    defaultSwallowed = true
+  } else {
+    internalJson = readInternalPayloadJson(mime => data.getData(mime))
+    if (!internalJson && hasInternalClipboardHint(data.getData('text/html'))) {
+      e.preventDefault()
+      defaultSwallowed = true
+      internalJson = await readOsClipboardInternalJson()
+      // 异步读回来的也可能是 v3 引用形态（同源 read 拿到的 MIME 内容）
+      refs = parseRefsJson(internalJson)
+      if (refs) internalJson = ''
+    }
+  }
+
+  // 引用形态先按 id 回库取块：取不到（源块已删/被搬走）就明说，绝不粘出残缺子树
+  let payload: { blocks: BlockClipPayload[]; op: BlockClipboardOp; fromPageId: string | null } | null
+  if (refs) {
+    const blocks = await blockStore.resolveClipRefs(refs)
+    if (blocks.length === 0) {
+      editorStore.showToast('源块已删除，无法粘贴')
+      return
+    }
+    payload = { blocks, op: refs.op, fromPageId: refs.fromPageId }
+  } else {
+    payload = resolveClipboardPayload(mime => data.getData(mime), internalJson)
+  }
   // 无结构化内容（如纯图片）→ 放行默认行为（image 钩子在编辑态先消费）
   if (!payload || payload.blocks.length === 0) return
   const forest = payload.blocks
 
-  // 内部载荷才可能带意图；外部内容一律当复制（`resolveClipboardPayload` 已归一）
-  const hasInternal = !!data.getData(COMIND_BLOCK_MIME)
+  // 内部载荷才可能带意图；外部内容一律当复制（`resolveClipboardPayload` 已归一）。
+  const hasInternal = !!internalJson || !!refs
   // 外部内容 + 行内光标（块内有文本、无选区）→ TipTap 默认行内粘贴（ADR-0026 D1）；
-  // ensure fire-and-forget：wasm 本地毫秒级 + 块保存有 debounce，极端竞争 miss 由后续保存/点击自愈
-  if (!hasInternal && selection.anchorIds.size === 0 && isInlineCaretContext(e)) {
+  // 但「默认行为已被吞掉」时不能再交还默认，否则这次粘贴会静默丢失（标记命中、异步取数失败）。
+  if (!hasInternal && !defaultSwallowed && selection.anchorIds.size === 0 && isInlineCaretContext(e)) {
     void ensurePages.then(({ created }) => notifyCreatedPages(created, editorStore.showToast))
     return
   }

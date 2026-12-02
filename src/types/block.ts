@@ -89,3 +89,21 @@ export interface BlockClipboardPayload {
   fromPageId?: string | null
   blocks: BlockClipPayload[]
 }
+
+/**
+ * 剪贴板载荷的**引用形态**（v3）：只记 block id 与顺序，正文在粘贴时按 id 回库取。
+ *
+ * 动机：v2 把整棵子树塞进剪贴板，载荷体积随页面体量线性增长（2000 块 ≈ 258 KB），
+ * 且与库里那批块没有任何关联 —— 复制品是「死快照」。v3 让剪贴板只承担「指向哪批块」。
+ *
+ * 代价（已知，v1 接受）：粘贴取的是**粘贴那一刻**的库内容，源块被删则粘不出来。
+ * `ids` 是**前序**（根在前、子随后），粘贴侧靠 `parentId` 重建层级、靠本数组顺序保持同级次序。
+ */
+export interface BlockClipRefPayload {
+  version: 3
+  kind: 'block-refs'
+  op: BlockClipboardOp
+  /** 源页：一律记下（粘贴侧靠它定位整页块，不再依赖「内存里恰好有这些块」） */
+  fromPageId: string | null
+  ids: string[]
+}

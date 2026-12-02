@@ -1,13 +1,14 @@
 import { computed, nextTick } from 'vue'
 
 import { linkCrossPageMove } from '../../../composables/useUndoRestore'
-import { COMIND_BLOCK_MIME, serializeBlocks, writeClipboardPayload } from '../../../services/block-clipboard'
+import { COMIND_BLOCK_MIME, normalizeClipboardTypeName, serializeBlocks, writeClipboardPayload } from '../../../services/block-clipboard'
+import { readClipboardRefs } from '../../../services/clipboard-refs'
 import { resolveClipboardPayload } from '../../../services/external-paste-parse'
 import { useBlockStore } from '../../../stores/blocks'
 import { useEditorStore } from '../../../stores/editor'
 import { useFieldValueStore } from '../../../stores/fieldValue'
 import { usePageStore } from '../../../stores/pages'
-import type { Block } from '../../../types/block'
+import type { Block, BlockClipboardOp, BlockClipPayload } from '../../../types/block'
 import { getPrevSibling } from '../../../utils/block-helpers'
 import { decodeFieldValueData } from '../../../utils/field-value-codec'
 import { webLinkUrlOf } from '../../../utils/web-link'
@@ -281,8 +282,11 @@ export function useBlockMenuActions(
       const items = await navigator.clipboard.read()
       for (const item of items) {
         for (const type of item.types) {
-          if (type === COMIND_BLOCK_MIME || type === 'text/plain' || type === 'text/html') {
-            data[type] = await (await item.getType(type)).text()
+          // `ClipboardItem.types` 报的是落盘名（内部载荷为 `web application/x-comind-block`），
+          // 归一到逻辑 MIME 后再对照白名单，否则结构化载荷会被当成无关类型丢掉。
+          const name = normalizeClipboardTypeName(type) ?? type
+          if (name === COMIND_BLOCK_MIME || name === 'text/plain' || name === 'text/html') {
+            data[name] = await (await item.getType(type)).text()
           }
         }
       }
@@ -309,7 +313,19 @@ export function useBlockMenuActions(
     const block = currentBlock.value
     if (!block) return
     const data = await readClipboardData()
-    const payload = resolveClipboardPayload((mime) => data[mime] ?? '')
+    // v3 引用形态（只记 id + 顺序）优先：按 id 回库取当前内容，取不到就明说
+    const refs = readClipboardRefs((mime) => data[mime] ?? '')
+    let payload: { blocks: BlockClipPayload[]; op: BlockClipboardOp; fromPageId: string | null } | null
+    if (refs) {
+      const blocks = await blockStore.resolveClipRefs(refs)
+      if (blocks.length === 0) {
+        editorStore.showToast('源块已删除，无法粘贴')
+        return
+      }
+      payload = { blocks, op: refs.op, fromPageId: refs.fromPageId }
+    } else {
+      payload = resolveClipboardPayload((mime) => data[mime] ?? '')
+    }
     if (!payload || payload.blocks.length === 0) return
     const outcome = await blockStore.pasteBlocksWithOp(
       payload.blocks,

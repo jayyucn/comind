@@ -12,10 +12,12 @@ import {
   planOrderedListNumbering,
 } from '../composables/ordered-list-index'
 import { parseParagraphStyle } from '../composables/useContentRenderer'
-import { markQueryViewOrphan, restoreQueryViewNamespace } from '../services/query-view-namespace'
+import { propsRecordOf } from '../services/block-clip-properties'
+import { serializeBlocks } from '../services/block-clipboard'
+import { cloneQueryViewNamespace, markQueryViewOrphan, restoreQueryViewNamespace } from '../services/query-view-namespace'
 import { renderedOffsetToEncodedOffset } from '../services/render-text'
 import { normalizeTextRange, planTextRangeReplacement, type TextRange } from '../services/text-range'
-import type { Block, BlockClipPayload } from '../types/block'
+import type { Block, BlockClipPayload, BlockClipRefPayload } from '../types/block'
 import type { FieldType, FieldValueData } from '../types/field-definition'
 import {
   calcInsertPos,
@@ -2131,6 +2133,12 @@ export const useBlockStore = defineStore('blocks', () => {
         format: node.format ?? {},
       })
       created.push(block)
+      // 查询块的视图配置不在 Block 行上，而是 screen_views 表里按 `query-block:<id>` 命名 ——
+      // 副本换了 id 就必须把命名空间整组克隆过去，否则新块读到空命名空间会 seed 一套默认屏，
+      // 用户配好的视图/列等于丢了（搬移走 pasteBlocksWithOp 的 restore 分支，不走这里）。
+      if (node.type === 'query' && node.id && node.id !== block.id) {
+        await cloneQueryViewNamespace(node.id, block.id)
+      }
       if (node.properties) fieldValueJobs.push({ blockId: block.id, properties: node.properties })
       // 子节点：父为新建块（无既有子节点），直接顺序编号
       for (let i = 0; i < node.children.length; i++) {
@@ -2175,6 +2183,49 @@ export const useBlockStore = defineStore('blocks', () => {
     scheduleOrderedListReindex(opts.pageId, { parents: [parentId] })
 
     return created
+  }
+
+  /**
+   * v3 引用载荷 → 待粘贴森林：按 id 回库取当前内容（ADR-0025 D5 的引用形态）。
+   *
+   * 为什么在 store：取块要能跨页（剪贴板可能指向不在当前页、甚至没打开过的页），
+   * 只有这里同时握有「内存块 + 整页加载 + 子树序」。
+   *
+   * 语义与 v2 的差别（明确取舍，v1）：v2 是复制那一刻的快照，v3 取的是**粘贴那一刻**的库内容。
+   * 源块被删/被移走 → 取不到，返回空数组由调用方提示，绝不悄悄粘出一份残缺子树。
+   *
+   * 层级：根 = 父块不在本次所选集合内者；所选集合之外的子树仍按库里的**完整子树**展开（D8/D10），
+   * 与复制时「选父即带走全部子」一致。同级顺序沿用载荷里的前序（`ids` 本身就是前序）。
+   */
+  async function resolveClipRefs(refs: BlockClipRefPayload): Promise<BlockClipPayload[]> {
+    if (refs.ids.length === 0) return []
+    if (refs.fromPageId && !isPageFullyLoaded(refs.fromPageId)) {
+      try {
+        await loadPageBlocks(refs.fromPageId)
+      } catch {
+        // 源页已删 / 读取失败 → 下面按「一块都没取到」处理
+      }
+    }
+    const wanted = new Set(refs.ids)
+    const byId = new Map(blocks.value.filter(b => wanted.has(b.id)).map(b => [b.id, b]))
+    if (byId.size === 0) return []
+
+    const present = new Set(byId.keys())
+    const roots = refs.ids
+      .map(id => byId.get(id))
+      .filter((b): b is Block => !!b)
+      .filter(b => !b.parentId || !present.has(b.parentId))
+    if (roots.length === 0) return []
+
+    const fieldValueStore = useFieldValueStore()
+    return serializeBlocks(
+      roots,
+      {
+        resolveChildren: block => getChildren(block.id),
+        resolveProperties: block => propsRecordOf(block, fieldValueStore),
+      },
+      refs.op,
+    ).blocks
   }
 
   /**
@@ -2463,6 +2514,7 @@ export const useBlockStore = defineStore('blocks', () => {
     deleteBlocks,
     pasteBlocks,
     pasteBlocksWithOp,
+    resolveClipRefs,
     saveErrors,
     retrySave,
     updateBlockContent,

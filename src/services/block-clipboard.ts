@@ -14,6 +14,29 @@ import { readTableData, serializeTableTsv } from './table-model'
 /** 内部剪贴板格式 MIME（ADR-0025 D5）：唯一来源，其他模块从此转发。 */
 export const COMIND_BLOCK_MIME = 'application/x-comind-block'
 
+/**
+ * 落盘用的**类型名**（≠ 逻辑 MIME）。
+ *
+ * Chromium 系（含 Tauri 的 WebView2）在 `navigator.clipboard.write()` 里只接受
+ * `text/plain`、`text/html`、`image/*` 与 **`web ` 前缀**的自定义格式；裸 `application/x-comind-block`
+ * 会被直接拒成 `NotAllowedError: Type ... not supported on write`，整条结构化载荷随之丢掉，
+ * 只剩纯文本兜底 —— 于是 image/code/table/web-link/query 粘回来全塌成文本、空内容的 query 块直接消失。
+ * 故落盘一律用带前缀的名字；读取侧两种名字都认（`readInternalPayloadJson`）。
+ */
+export const COMIND_CLIPBOARD_TYPE = `web ${COMIND_BLOCK_MIME}`
+
+/** 剪贴板类型名 → 逻辑 MIME（`web ` 前缀归一）；不认识的类型返回 null。 */
+export function normalizeClipboardTypeName(type: string): string | null {
+  const name = type.trim().toLowerCase()
+  if (name === COMIND_BLOCK_MIME || name === COMIND_CLIPBOARD_TYPE) return COMIND_BLOCK_MIME
+  return null
+}
+
+/** 从剪贴板读取内部载荷 JSON：带前缀的名字优先，回退裸名（旧载荷 / 支持裸自定义格式的环境）。 */
+export function readInternalPayloadJson(getData: (type: string) => string): string {
+  return getData(COMIND_CLIPBOARD_TYPE) || getData(COMIND_BLOCK_MIME) || ''
+}
+
 /** 序列化依赖：children（渲染序子树）与 properties（propertyStore 实时缓存优先，回退 on-block 快照） */
 export interface BlockClipResolvers {
   resolveChildren: (block: Block) => Block[]
@@ -107,6 +130,45 @@ export function payloadToHtml(payload: BlockClipboardPayload): string {
   return walk(payload.blocks)
 }
 
+/**
+ * text/html 里的内部标记。
+ *
+ * 存在的理由是实测出来的：真实键盘 Ctrl+V 时，WebView2/Chromium **不会**把
+ * `web ` 前缀的自定义格式放进 paste 事件的 `clipboardData`（types 实测只有
+ * `text/plain` + `text/html`，两种名字 `getData` 都返回空串）。自定义格式只对同源
+ * 异步 `navigator.clipboard.read()` 可见。
+ *
+ * 于是「这次粘贴的是本应用复制的内容吗」无法用 MIME 判断，只能靠 text/html 里这个
+ * 注释（注释能穿过 Chromium 的 HTML 序列化，实测 `<!--StartFragment-->` 同样存活）。
+ * 命中标记 → 同步 preventDefault，再从 `readOsClipboardInternalJson()` 取结构化载荷。
+ */
+export const COMIND_HTML_MARKER = '<!--comind-clipboard:v2-->'
+
+/** 事件里的 text/html 是否带内部标记（= 本次粘贴源自本应用复制）。 */
+export function hasInternalClipboardHint(html: string): boolean {
+  return html.includes(COMIND_HTML_MARKER)
+}
+
+/**
+ * 异步读内部载荷：real paste 事件拿不到自定义格式时唯一通路。
+ * 权限被拒 / 窗口未聚焦 / 无 read API → 返回空串（调用方退回外部内容解析，不静默丢粘贴）。
+ */
+export async function readOsClipboardInternalJson(): Promise<string> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.read) return ''
+  try {
+    const items = await navigator.clipboard.read()
+    for (const item of items) {
+      for (const type of item.types) {
+        if (!normalizeClipboardTypeName(type)) continue
+        return await (await item.getType(type)).text()
+      }
+    }
+  } catch {
+    // 无权限 / 非焦点：按「剪贴板里没有内部载荷」处理
+  }
+  return ''
+}
+
 /** execCommand 兜底（Tauri / 无剪贴板权限环境）：每个落盘路径的最后一级 */
 function copyViaExecCommand(text: string): void {
   const textarea = document.createElement('textarea')
@@ -119,29 +181,45 @@ function copyViaExecCommand(text: string): void {
   document.body.removeChild(textarea)
 }
 
+/**
+ * 落盘一条剪贴板条目：自定义 MIME（JSON）+ `text/plain` + `text/html`，失败逐级降级。
+ *
+ * 三个载荷由调用方给全 —— v2（整棵子树）与 v3（id 引用）共用这条降级链，
+ * 差别只在 JSON 形状与 HTML 里那行注释。
+ */
+export async function writeClipboardEntries(json: string, text: string, html: string): Promise<void> {
+  // 类型名按「带 web 前缀 → 裸 MIME」依次尝试：前者是 Chromium 唯一接受的自定义格式写入口径，
+  // 后者留给不认 `web ` 前缀的实现。两次都失败才退到纯文本。
+  for (const type of [COMIND_CLIPBOARD_TYPE, COMIND_BLOCK_MIME]) {
+    try {
+      const item = new ClipboardItem({
+        [type]: new Blob([json], { type: COMIND_BLOCK_MIME }),
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' }),
+      })
+      await navigator.clipboard.write([item])
+      return
+    } catch {
+      // 该类名不被接受 → 试下一个
+    }
+  }
+  // 降级 1：仅纯文本（内部粘贴不可用，外部可读）
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch {
+    // 降级 2：execCommand 兜底
+  }
+  copyViaExecCommand(text)
+}
+
 /** 落盘：自定义 MIME（JSON 载荷）+ text/plain 兜底，失败逐级降级。 */
 export async function writeClipboardPayload(payload: BlockClipboardPayload): Promise<void> {
   const json = JSON.stringify(payload)
   const text = payloadToPlainText(payload)
-  const html = payloadToHtml(payload)
-  try {
-    const item = new ClipboardItem({
-      [COMIND_BLOCK_MIME]: new Blob([json], { type: COMIND_BLOCK_MIME }),
-      'text/plain': new Blob([text], { type: 'text/plain' }),
-      'text/html': new Blob([html], { type: 'text/html' }),
-    })
-    await navigator.clipboard.write([item])
-    return
-  } catch {
-    // 降级 1：仅纯文本（内部粘贴不可用，外部可读）
-    try {
-      await navigator.clipboard.writeText(text)
-      return
-    } catch {
-      // 降级 2：execCommand 兜底
-    }
-  }
-  copyViaExecCommand(text)
+  // 标记只加在剪贴板落盘的那一份上，`payloadToHtml` 保持纯渲染（外部粘贴面不受影响）
+  const html = COMIND_HTML_MARKER + payloadToHtml(payload)
+  await writeClipboardEntries(json, text, html)
 }
 
 /** 纯文本落盘：navigator.clipboard 优先，失败降级 execCommand（Tauri / 无权限环境）。
