@@ -2,7 +2,7 @@
 
 - 状态：已采纳（Accepted）
 - 日期：2026-08-24
-- 修订：2026-09-13（#93 开放问题 1 写回；#94 D6 命中面修订；#95/#96 新增 D8 键盘删除语义；高亮跳过无文本节点块，新增 D9 并闭合开放问题 4；shift+click 延伸，新增 D10 并从 D7 范围外移出 Shift+Click）；2026-09-14（D8 增补 Ctrl+X 剪切同表；端点片段收口，闭合 #100）
+- 修订：2026-09-13（#93 开放问题 1 写回；#94 D6 命中面修订；#95/#96 新增 D8 键盘删除语义；高亮跳过无文本节点块，新增 D9 并闭合开放问题 4；shift+click 延伸，新增 D10 并从 D7 范围外移出 Shift+Click）；2026-09-14（D8 增补 Ctrl+X 剪切同表；端点片段收口，闭合 #100）；2026-12-02（D8 增补选中态打字的删除 + 续写语义）
 - 范围：
   - `src/composables/useCrossBlockSelection.ts`（选区模型扩展：新增文本选区，保留块选区）
   - `src/components/BlockList.vue`（document 级拖拽/按键事件改为按"文本选区"语义驱动）
@@ -100,6 +100,7 @@ type BlockSelection = Set<string>  // block id 集合（沿用 anchorIds/selecte
 - **任何删除入口都必须同源（走关系清理收口）**：文本选区删除的「中间整块」经 `deleteTextRange` 的**必填**出口参数注入 `cleanupAfterDelete`；端点块因其内容只有一部分存活、不满足收口「整块内容全部消失」的前提而**不入被删集**——残余缺口（端点被丢弃片段里的 inverse typed-link 漏降级，方向安全）记为 **#100**。
 - **端点片段收口（2026-09-14，#100 grill-up 锚定，闭合 #100）**：关系降级的判定口径从「哪些块被删」升级为「**操作后本页还剩哪些 typed-link**」。`deleteTextRange` 拆为 `planTextRangeDeletion`（计划：中间整删 / 端点被裁片段 `vanishedFragments` / 裁后内容 `contentAfter` / 合并消失块 `mergedAwayBlockId`）+ `applyTextRangeDeletion`（应用）；`cleanupAfterDelete` 增加可选 `CleanupContentPlan` 入参——消失片段参与目标提取、存活检查用裁后内容、合并消失块从存活检查排除（其目标提取只认片段，防假降级）。编排层 `deleteTextSelection` = plan → cleanup(含 plan) → apply。**same-block 切片**（issue 原文未覆盖的格）一并纳入：无块删除、仅片段 + 裁后内容。不传 plan 的另两个入口（单块删除 / 块选区删除）行为零变化。已知残余：auto-inverse `((type!))` 的 inverse 在解析层即 `null`，从不参与清理（渲染层 `!` 只做样式反查），与 #100 正交、维持现状。
 - 端点偏移先经 `renderedOffsetToEncodedOffset` 换算（开放问题 1）再切片；删除后落点的 `cursorPos` 口径 = ProseMirror position（文本偏移 + 1）。
+- **选中态打字 = 删除 + 续写（2026-12-02）**：两种选区都不是编辑态（焦点在 body），可打印字符（无 Ctrl/Cmd/Alt 的单字符键，**含空格**——空格默认被浏览器拿去滚页面）与删除键同表接管：删掉选区，把这一笔字符**寄存**到 `editorStore.pendingTypedText`，由落点块的 `focusActiveEditor` 在编辑器挂载并聚焦后用 PM 事务写入光标处。寄存发生在「落点激活之后」且**只在真有落点时**进行，消费端一次性取走并带 800ms 过期——不给下一次无关激活留错插机会。IME 起手键（`Process` / keyCode 229）只做删除 + 激活、不写字符（字符进不了组词），代码块与表格没有对应 PM 事务，同样不补写。
 
 ### D9：无文本节点的块 = 跳过，不弃整条选区（2026-09-13，闭合开放问题 4）
 

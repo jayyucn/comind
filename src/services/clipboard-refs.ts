@@ -31,10 +31,22 @@ export function refsToComment(refs: BlockClipRefPayload): string {
   return `<!--${COMIND_REF_COMMENT_PREFIX}${JSON.stringify(refs)}-->`
 }
 
+/** 内联节点形状校验：混合载荷里夹在整块引用之间的文本片段（无 id、粘回即新建） */
+function isInlineClipNode(value: unknown): value is BlockClipPayload {
+  if (!value || typeof value !== 'object') return false
+  const v = value as Partial<BlockClipPayload>
+  return typeof v.content === 'string' && typeof v.type === 'string' && Array.isArray(v.children)
+}
+
 /** 结构校验：形状不对一律当没有（粘贴回落外部解析，绝不半信半疑地取半份块） */
 export function isBlockRefPayload(value: unknown): value is BlockClipRefPayload {
   if (!value || typeof value !== 'object') return false
   const v = value as Partial<BlockClipRefPayload>
+  if (v.items !== undefined) {
+    if (!Array.isArray(v.items) || !v.items.every(item => typeof item === 'string' ? item.length > 0 : isInlineClipNode(item))) {
+      return false
+    }
+  }
   return v.version === 3
     && v.kind === 'block-refs'
     && (v.op === 'copy' || v.op === 'cut')

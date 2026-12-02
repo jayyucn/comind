@@ -643,11 +643,29 @@ function editorDomOf(editor: unknown): HTMLElement | null {
 }
 
 /**
+ * 选中态打字：块选区 / 跨块文本选区被删除后，第一笔字符由 BlockList 经 editorStore
+ * 寄存（见 `pendingTypedText`）。本块挂载并聚焦后再补写到光标处 —— 早于此写入会落到
+ * 尚不存在的实例上，等于丢字。CodeMirror（代码块）与表格没有对应的 PM 事务，直接丢弃。
+ */
+function flushPendingTypedText() {
+  const text = editorStore.consumePendingTypedText()
+  if (!text) return
+  const editor = editorRef.value?.getEditor() as Editor | undefined
+  if (!editor?.view || !editor.state) return
+  editor.view.dispatch(editor.state.tr.insertText(text))
+}
+
+/**
  * 激活后聚焦编辑器。
  * 优先级：点击坐标 > cursorPos > end。
  * 等待浏览器 layout 完成，确保 ProseMirror 的 view.dom 已渲染（posAtCoords 依赖布局信息）。
  */
 async function focusActiveEditor() {
+  await focusActiveEditorCore()
+  flushPendingTypedText()
+}
+
+async function focusActiveEditorCore() {
   if (!isActive.value) return
   selection?.clearSelection()
   await nextTick()

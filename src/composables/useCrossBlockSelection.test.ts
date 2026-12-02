@@ -1248,4 +1248,111 @@ describe('useCrossBlockSelection', () => {
       expect(await selection.deleteCellSelection('page-1')).toBe(false)
     })
   })
+
+  describe('copyTextToClipboard（文本选区里的非 text 块走 v3 引用通道）', () => {
+    let writeMock: ReturnType<typeof vi.fn>
+    let writeTextMock: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      writeMock = vi.fn().mockResolvedValue(undefined)
+      writeTextMock = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal('navigator', {
+        clipboard: { write: writeMock, writeText: writeTextMock }
+      })
+      vi.stubGlobal('ClipboardItem', class {
+        items: Record<string, Blob>
+        constructor(items: Record<string, Blob>) {
+          this.items = items
+        }
+      })
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    function writtenItem() {
+      return writeMock.mock.calls[0][0][0] as { items: Record<string, Blob> }
+    }
+
+    async function writtenMimeJson() {
+      return JSON.parse(await writtenItem().items[COMIND_CLIPBOARD_TYPE].text())
+    }
+
+    /** 从 a 的第 1 个字符划到 z 的末尾（跨块） */
+    function dragAcross(aId: string, zId: string, zEnd: number) {
+      const selection = useCrossBlockSelection()
+      selection.startTextTracking({ blockId: aId, offset: 1 }, { x: 0, y: 0 })
+      selection.updateTextDrag({ blockId: zId, offset: zEnd })
+      return selection
+    }
+
+    test('选区含表格：表格按 id 引用（v3 + items），文本片段内联随载荷', async () => {
+      const pageId = 'page-1'
+      const a = await blockStore.createBlock({ pageId, content: 'aaa' })
+      const table = await blockStore.createBlock({
+        pageId, content: '', type: 'table',
+        format: { table: { rows: [['h1', 'h2']], header: true, headerAlign: 'left' } },
+      })
+      const z = await blockStore.createBlock({ pageId, content: 'zzz' })
+
+      const selection = dragAcross(a.id, z.id, 2)
+      await selection.copyTextToClipboard(pageId)
+
+      // 不再是纯文本：走的是块选区复制同一条 write 通道
+      expect(writeTextMock).not.toHaveBeenCalled()
+      expect(writeMock).toHaveBeenCalledTimes(1)
+      const refs = await writtenMimeJson()
+      expect(refs.version).toBe(3)
+      expect(refs.kind).toBe('block-refs')
+      expect(refs.op).toBe('copy')
+      expect(refs.fromPageId).toBe(pageId)
+      expect(refs.ids).toEqual([table.id])
+      expect(refs.items).toHaveLength(3)
+      expect(refs.items[0]).toMatchObject({ type: 'text', content: 'aa' })
+      expect(refs.items[0].id).toBeUndefined()
+      expect(refs.items[1]).toBe(table.id)
+      expect(refs.items[2]).toMatchObject({ type: 'text', content: 'zz' })
+      // 外部应用照旧拿到可读文本（表格 → TSV）
+      expect(await writtenItem().items['text/plain'].text()).toBe('aa\nh1\th2\nzz')
+    })
+
+    test('纯文本选区：仍只落纯文本，不写结构化载荷', async () => {
+      const pageId = 'page-1'
+      const a = await blockStore.createBlock({ pageId, content: 'aaa' })
+      const z = await blockStore.createBlock({ pageId, content: 'zzz' })
+
+      const selection = dragAcross(a.id, z.id, 2)
+      await selection.copyTextToClipboard(pageId)
+
+      expect(writeMock).not.toHaveBeenCalled()
+      expect(writeTextMock).toHaveBeenCalledWith('aa\nzz')
+    })
+
+    test('混合载荷粘回：整块还原为原类型，片段成为新文本块（与全选复制同一落点逻辑）', async () => {
+      const pageId = 'page-1'
+      const a = await blockStore.createBlock({ pageId, content: 'aaa' })
+      const table = await blockStore.createBlock({
+        pageId, content: '', type: 'table',
+        format: { table: { rows: [['h']], header: true } },
+      })
+      const z = await blockStore.createBlock({ pageId, content: 'zzz' })
+
+      const selection = dragAcross(a.id, z.id, 2)
+      await selection.copyTextToClipboard(pageId)
+      const refs = await writtenMimeJson()
+
+      const forest = await blockStore.resolveClipRefs(refs)
+      const pasted = await blockStore.pasteBlocksWithOp(
+        forest, { pageId, anchorBlockId: z.id, fallbackParentId: null }, refs.op, refs.fromPageId,
+      )
+
+      expect(pasted.moved).toBe(false)
+      expect(pasted.blocks.map(b => b.type)).toEqual(['text', 'table', 'text'])
+      expect(pasted.blocks.map(b => b.content)).toEqual(['aa', '', 'zz'])
+      // 新建副本：id 全部重生成，源表格原样留在原处
+      expect(pasted.blocks.every(b => b.id !== table.id && b.id !== a.id && b.id !== z.id)).toBe(true)
+      expect(blockStore.getBlock(table.id)?.type).toBe('table')
+    })
+  })
 })

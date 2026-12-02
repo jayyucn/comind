@@ -446,8 +446,11 @@ function resolveDeleteLandingId(selected: string[]): string | null {
 /**
  * 块选区删除编排：Backspace/Delete 与 Ctrl+X 共用同一落库路径。
  * 乐观过滤 + 延迟落库 + 全选删除的保留块兜底（原 Backspace 分支原样上提）。
+ *
+ * `typedText`：选中态直接打字时带上的那一笔字符。寄存必须发生在「激活落点」之后、
+ * 且仅在真的有落点可激活时 —— 没有落点的删除不该把字符留给下一次无关激活。
  */
-async function deleteSelectedBlocks(): Promise<void> {
+async function deleteSelectedBlocks(typedText?: string): Promise<void> {
   const selected = [...selection.anchorIds]
   // 落点须在删除前解析（删除后已无从判断相邻关系）
   const landingId = resolveDeleteLandingId(selected)
@@ -490,10 +493,14 @@ async function deleteSelectedBlocks(): Promise<void> {
           await nextTick()
         }
         editorStore.activateBlock(keptId, 1)
+        // 字符在激活之后同一 tick 寄存：落点编辑器要等 nextTick + rAF 才挂载，
+        // 消费端（Block 的 focusActiveEditor）一定晚于这里，不存在丢字。
+        if (typedText) editorStore.setPendingTypedText(typedText)
       } else if (landingId) {
         // 常规多选删除：激活邻近块（上优先，其次下），与单块 Backspace 同口径（不带光标位）
         selection.clearSelection()
         editorStore.activateBlock(landingId)
+        if (typedText) editorStore.setPendingTypedText(typedText)
       }
     })
   }, 0)
@@ -527,6 +534,16 @@ function collapseResidualNativeSelection() {
   }
 }
 
+/**
+ * 是否为「会打进正文」的按键：单字符键且不带 Ctrl/Cmd/Alt（Shift 允许 —— 大写与符号
+ * 都靠它）。空格也算：选中态下浏览器默认拿它滚页面，必须一并接管。
+ * Enter/Tab/Esc/方向键/Backspace 的 `key` 长度 > 1，自然排除。
+ */
+function isTypeableKey(e: KeyboardEvent): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false
+  return e.key.length === 1
+}
+
 async function handleDocKeyDown(e: KeyboardEvent) {
   if (isInSidebar(e)) return
   // 输入框内 Backspace/Ctrl+C 保留控件自身行为（如搜索框、重命名输入）
@@ -547,6 +564,29 @@ async function handleDocKeyDown(e: KeyboardEvent) {
     e.stopPropagation()
     toolbarRef.value?.openLinkEditor()
     return
+  }
+  // 选中态下直接打字 = 「先删除选区，再在落点续写」。
+  // 块选区与跨块文本选区都不是编辑态（焦点在 body），不接管的话字符无声消失 ——
+  // 表现就是「选中了一块，敲键盘毫无反应」。删除是异步的（要等落点编辑挂载 + 聚焦），
+  // 字符无处可落，等落点激活后寄存到 editorStore，由 `focusActiveEditor` 挂载后补写。
+  // IME 起手键（Process / keyCode 229）的字符进不了组词，只做删除 + 激活：
+  // 光标就此落下，后续输入正常进编辑器，代价是这一下没有字。
+  if (isTypeableKey(e) || e.isComposing || e.keyCode === 229) {
+    const typed = isTypeableKey(e) ? e.key : ''
+    if (selection.textRange.value) {
+      e.preventDefault()
+      const deleted = await selection.deleteTextSelection(props.pageId)
+      if (deleted) {
+        editorStore.activateBlock(deleted.id, deleted.cursorPos)
+        if (typed) editorStore.setPendingTypedText(typed)
+      }
+      return
+    }
+    if (selection.anchorIds.size > 0) {
+      e.preventDefault()
+      await deleteSelectedBlocks(typed)
+      return
+    }
   }
   // Ctrl/Cmd+X（不带 Shift/Alt）：剪切的字面授权只有这一 chord，其余组合交还原生行为
   const isCutKey = (e.key === 'x' || e.key === 'X') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey

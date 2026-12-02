@@ -53,6 +53,18 @@ describe('引用载荷的序列化与解析', () => {
     expect(isBlockRefPayload(null)).toBe(false)
   })
 
+  test('混合载荷：items 可带整块 id 与内联片段，注释往返不丢', () => {
+    const fragment: BlockClipPayload = { content: '片段', type: 'text', format: { bold: true }, properties: null, children: [] }
+    const payload: BlockClipRefPayload = { ...refs(['tbl']), items: ['tbl', fragment] }
+    expect(isBlockRefPayload(payload)).toBe(true)
+    expect(parseRefsFromHtml(`<p>正文</p>${refsToComment(payload)}`)).toEqual(payload)
+
+    // items 形状不对：整块引用必须是 id 字符串，片段必须有 content / type / children
+    expect(isBlockRefPayload({ ...refs(['tbl']), items: ['tbl', 3] })).toBe(false)
+    expect(isBlockRefPayload({ ...refs(['tbl']), items: ['tbl', { content: '缺 type' }] })).toBe(false)
+    expect(isBlockRefPayload({ ...refs(['tbl']), items: 'tbl' })).toBe(false)
+  })
+
   test('取数优先级：自定义 MIME 的 JSON 先于 HTML 注释', () => {
     const mime = JSON.stringify(refs(['来自-mime']))
     const html = refsToComment(refs(['来自-html']))

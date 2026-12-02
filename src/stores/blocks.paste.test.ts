@@ -351,6 +351,40 @@ describe('resolveClipRefs — v3 引用载荷回库取块', () => {
     expect(forest).toEqual([])
   })
 
+  test('混合载荷（文本选区复制）：片段与整块引用按 items 顺序交织，引用回库取', async () => {
+    const store = useBlockStore()
+    const pageId = 'page-1'
+    const table = await store.createBlock({ pageId, content: '', type: 'table', format: { table: { rows: [['h']], header: true } } })
+    const child = await store.createBlock({ pageId, content: '表下子块', parentId: table.id })
+    const fragment = { content: '片段', type: 'text', format: {}, properties: null, children: [] }
+
+    const forest = await store.resolveClipRefs({
+      ...refs([table.id, child.id]),
+      items: [fragment, table.id, fragment],
+    })
+
+    expect(forest.map(n => n.content)).toEqual(['片段', '', '片段'])
+    expect(forest[0]).toBe(fragment)
+    expect(forest[1]!.id).toBe(table.id)
+    expect(forest[1]!.type).toBe('table')
+    // 选父带整棵子树（D10）：子块的 id 出现在 items 里也不再单独成根
+    expect(forest[1]!.children.map(c => c.content)).toEqual(['表下子块'])
+    expect(forest).toHaveLength(3)
+  })
+
+  test('混合载荷：引用的源块已不在 → 该单元跳过，其余片段照常', async () => {
+    const store = useBlockStore()
+    const fragment = { content: '片段', type: 'text', format: {}, properties: null, children: [] }
+
+    const forest = await store.resolveClipRefs({
+      ...refs(['ghost-1', 'ghost-2']),
+      items: [fragment, 'ghost-1', fragment],
+    })
+
+    // 所有引用都取不到 → 整份不粘（与纯引用载荷同口径，调用方提示）
+    expect(forest).toEqual([])
+  })
+
   test('属性取自 fieldValue store 的实时缓存', async () => {
     const store = useBlockStore()
     const pageId = 'page-1'

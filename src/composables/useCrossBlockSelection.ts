@@ -21,9 +21,26 @@ import { COMIND_BLOCK_MIME, serializeBlocks, writeClipboardPayload } from '../se
 import { collectPayloadIds, writeClipboardRefs } from '../services/clipboard-refs'
 import { useBlockStore } from '../stores/blocks'
 import { useFieldValueStore } from '../stores/fieldValue'
-import type { Block } from '../types/block'
+import type { Block, BlockClipPayload } from '../types/block'
 import { sortByDocumentOrderIds } from '../utils/block-helpers'
 import { useBlockRelationshipCleanup } from './useBlockRelationshipCleanup'
+
+/**
+ * 文本选区复制用于 text/plain、text/html 渲染的森林：整块引用换成已序列化的节点
+ * （父块已带走的子块不再重复出现），文本片段原样落位 —— 与粘贴侧 `resolveClipRefs`
+ * 的交织顺序同源。
+ */
+function interleaveClipUnits(plan: TextRangeClipPlan, forest: BlockClipPayload[]): BlockClipPayload[] {
+  const nodeById = new Map<string, BlockClipPayload>()
+  const index = (nodes: BlockClipPayload[]): void => {
+    for (const n of nodes) {
+      if (n.id) nodeById.set(n.id, n)
+      index(n.children)
+    }
+  }
+  index(forest)
+  return plan.units.flatMap(u => (u.kind === 'inline' ? [u.node] : nodeById.get(u.blockId) ?? []))
+}
 // 内部剪贴板格式 MIME 单一来源（ADR-0025 D5）；此处仅转发供既有导入方使用
 export { COMIND_BLOCK_MIME }
 import { atomicUnitSpans } from '../services/selection-geometry'
@@ -36,8 +53,8 @@ import {
   normalizeCellRange,
 } from '../services/table-cell-range'
 import { readTableData } from '../services/table-model'
-import type { BlockOffset, TextRange } from '../services/text-range'
-import { normalizeTextRange, snapTextRangeToUnits, textRangeToText } from '../services/text-range'
+import type { BlockOffset, TextRange, TextRangeClipPlan } from '../services/text-range'
+import { normalizeTextRange, planTextRangeClip, snapTextRangeToUnits, textRangeToText } from '../services/text-range'
 
 /** 格选区：表格内两个格坐标张成的矩形（行列都含端点） */
 export interface CellSelection {
@@ -369,12 +386,52 @@ export function useCrossBlockSelection() {
     if (state.value.kind === 'text') transition({ kind: 'none' })
   }
 
-  /** 复制文本选区：内容切片拼接（委托纯模块 textRangeToText） */
+  /**
+   * 复制文本选区。两种口径，按选区里有没有非 text 块分流：
+   * - 纯文本选区：只落纯文本（外部解析逐行成块，行为不变）；
+   * - 含非 text 块（表格 / 代码块 / 图片 / 分割线……）：整块入选的块按 id 引用，走块选区
+   *   复制同一条 v3 通道，粘回能还原成原类型；被切过的文本块作为无 id 的内联节点夹在
+   *   同一份载荷里（`items`，ADR-0025 D5 / ADR-0035）。
+   */
   async function copyTextToClipboard(pageId: string) {
     if (!textRange.value) return
-    const text = textRangeToText(blockStore.getBlocksByPage(pageId), snapTextRange(textRange.value))
+    const range = snapTextRange(textRange.value)
+    const pageBlocks = blockStore.getBlocksByPage(pageId)
+    const plan = planTextRangeClip(pageBlocks, range)
+    if (plan.wholeBlockIds.length > 0) {
+      await writeTextRangeRefs(plan, pageId)
+      return
+    }
+    const text = textRangeToText(pageBlocks, range)
     if (!text) return
     await writePlainText(text)
+  }
+
+  /** 文本选区里的整块 → v3 混合载荷：引用记 id，片段内联；text/plain、text/html 仍按可读文本渲染 */
+  async function writeTextRangeRefs(plan: TextRangeClipPlan, pageId: string) {
+    const whole = new Set(plan.wholeBlockIds)
+    const roots = plan.wholeBlockIds
+      .map(id => blockStore.blocks.find(b => b.id === id))
+      .filter((b): b is Block => !!b && !whole.has(b.parentId ?? ''))
+    const forest = serializeBlocks(
+      roots,
+      {
+        resolveChildren: block => blockStore.getChildren(block.id),
+        resolveProperties: block => propsRecordOf(block, useFieldValueStore()),
+      },
+      'copy',
+    ).blocks
+    await writeClipboardRefs(
+      {
+        version: 3,
+        kind: 'block-refs',
+        op: 'copy',
+        fromPageId: pageId,
+        ids: collectPayloadIds(forest),
+        items: plan.units.map(u => (u.kind === 'ref' ? u.blockId : u.node)),
+      },
+      interleaveClipUnits(plan, forest),
+    )
   }
 
   /** 纯文本落剪贴板：navigator.clipboard 优先，失败降级 execCommand（Tauri/无权限环境） */

@@ -2211,14 +2211,18 @@ export const useBlockStore = defineStore('blocks', () => {
     if (byId.size === 0) return []
 
     const present = new Set(byId.keys())
-    const roots = refs.ids
+    const isRoot = (b: Block): boolean => !b.parentId || !present.has(b.parentId)
+    // 混合载荷（文本选区复制）带 `items`：单元顺序以它为准；纯引用载荷就是 `ids` 本身
+    const orderedIds = refs.items
+      ? refs.items.filter((item): item is string => typeof item === 'string')
+      : refs.ids
+    const roots = orderedIds
       .map(id => byId.get(id))
-      .filter((b): b is Block => !!b)
-      .filter(b => !b.parentId || !present.has(b.parentId))
+      .filter((b): b is Block => !!b && isRoot(b))
     if (roots.length === 0) return []
 
     const fieldValueStore = useFieldValueStore()
-    return serializeBlocks(
+    const forest = serializeBlocks(
       roots,
       {
         resolveChildren: block => getChildren(block.id),
@@ -2226,6 +2230,19 @@ export const useBlockStore = defineStore('blocks', () => {
       },
       refs.op,
     ).blocks
+    if (!refs.items) return forest
+
+    // 按单元序列交织：整块引用换成刚序列化的节点（父已在载荷里的子块随父的子树走，
+    // 不再单独成根），内联片段原样落位；源块已不在的引用跳过。
+    const nodeById = new Map<string, BlockClipPayload>()
+    const index = (nodes: BlockClipPayload[]): void => {
+      for (const n of nodes) {
+        if (n.id) nodeById.set(n.id, n)
+        index(n.children)
+      }
+    }
+    index(forest)
+    return refs.items.flatMap(item => (typeof item === 'string' ? nodeById.get(item) ?? [] : [item]))
   }
 
   /**

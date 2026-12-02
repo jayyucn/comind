@@ -1433,3 +1433,66 @@ describe('入口菜单：文本样式行（普通文本 / H1–H3 / 有序 / 无
 // in Task 4 (tests/block-drag-drop.spec.ts). Unit-testing vue-draggable-plus event flow
 // in jsdom is unreliable and would couple to internal function names that now
 // live in the useBlockDragDrop composable.
+
+/**
+ * 选中态直接打字：字符由 BlockList 寄存在 editorStore（见 BlockList 的 keydown 分派），
+ * 本组件在编辑器挂载并聚焦后把这一笔补写到光标处 —— 否则「选中块后打字」就是没反应。
+ */
+describe('characterization: 选中态打字的字符补写', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('激活后把寄存的字符写进光标处，且只补一次', async () => {
+    const blockStore = useBlockStore()
+    const editorStore = useEditorStore()
+    blockStore.blocks = [{
+      id: 'b1', pageId: 'p1', parentId: null, pos: 0,
+      content: 'hi', format: {}, type: 'text',
+      createdAt: 0, updatedAt: 0
+    }]
+
+    const dispatch = vi.fn()
+    const insertText = vi.fn(() => 'insert-tr')
+    const TypingStubEditor = defineComponent({
+      name: 'Editor',
+      setup(_, { expose }) {
+        expose({
+          getEditor: () => ({
+            view: { dispatch, dom: document.createElement('div') },
+            state: { tr: { insertText } }
+          }),
+          focus: () => {},
+          focusAtCoords: () => {},
+          markSaved: () => {},
+          getText: () => '',
+          syncContent: () => {},
+          cancelDebouncedSave: () => {}
+        })
+        return () => h('div', { class: 'stub-editor' })
+      }
+    })
+
+    const node: TreeNode = { id: 'b1', block: blockStore.blocks[0], children: [] }
+    const wrapper = mount(Block, {
+      props: { node, pageId: 'p1', depth: 0 },
+      attachTo: document.body,
+      global: { stubs: { BulletRender: StubBulletRender, Editor: TypingStubEditor } }
+    })
+    await flushPromises()
+
+    editorStore.setPendingTypedText('x')
+    editorStore.activateBlock('b1', 1)
+    await flushPromises()
+    await new Promise(r => requestAnimationFrame(r))
+    await flushPromises()
+
+    expect(insertText).toHaveBeenCalledWith('x')
+    expect(dispatch).toHaveBeenCalledWith('insert-tr')
+    // 一次激活只补一笔，不残留到下一次激活
+    expect(editorStore.consumePendingTypedText()).toBeNull()
+
+    wrapper.unmount()
+  })
+})

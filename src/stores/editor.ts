@@ -223,6 +223,30 @@ export const useEditorStore = defineStore('editor', () => {
     return pending.scrollTop
   }
 
+  /**
+   * 选中态下打字的第一笔字符。
+   *
+   * 块选区 / 跨块文本选区态下焦点不在任何 contenteditable 上，按键由 BlockList 的
+   * document 级分派接管（删掉选区），字符本身无处可落 —— 不寄存就等于「按了没反应」。
+   * 这里先存下来，等落点块激活、编辑器挂载并聚焦后由 `focusActiveEditor` 补写到光标处。
+   * 带时间戳：落点不存在（删除失败 / 无可激活块）时不让它残留到下一次无关激活。
+   */
+  const pendingTypedText = ref<{ text: string; at: number } | null>(null)
+
+  function setPendingTypedText(text: string) {
+    if (!text) return
+    pendingTypedText.value = { text, at: Date.now() }
+  }
+
+  /** 消费并清除待补写的字符；超过 800ms 视为失效（正常挂载 + 聚焦远快于此） */
+  function consumePendingTypedText(): string | null {
+    const pending = pendingTypedText.value
+    pendingTypedText.value = null
+    if (!pending) return null
+    if (Date.now() - pending.at > 800) return null
+    return pending.text
+  }
+
   /** 设置当前编辑器实例 */
   function setActiveEditor(editor: Editor | null) {
     activeEditor.value = editor
@@ -488,6 +512,9 @@ export const useEditorStore = defineStore('editor', () => {
     consumeTableCellFocus,
     setTableScroll,
     consumeTableScroll,
+    pendingTypedText,
+    setPendingTypedText,
+    consumePendingTypedText,
     setActiveEditor,
     registerContentFlusher,
     flushActiveContent,

@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { normalizeTextRange, snapTextRangeToUnits, textRangeIncludesBlockType, textRangeToText } from './text-range'
+import { normalizeTextRange, planTextRangeClip, snapTextRangeToUnits, textRangeIncludesBlockType, textRangeToText } from './text-range'
 import { useRelationshipTypes } from '../composables/useRelationshipTypes'
 import { cleanupRelationshipTypes } from '../../tests/core-client'
 import type { Block } from '../types/block'
@@ -376,5 +376,97 @@ describe('textRangeIncludesBlockType', () => {
 
   test('查其它类型时代码块不算命中', () => {
     expect(textRangeIncludesBlockType(bs, range(offset('a', 1), offset('c', 2)), 'query')).toBe(false)
+  })
+})
+
+describe('planTextRangeClip — 文本选区的复制单元（整块引用 + 文本片段）', () => {
+  function shape(plan: ReturnType<typeof planTextRangeClip>): string[] {
+    return plan.units.map(u => (u.kind === 'ref' ? `ref:${u.blockId}` : `text:${u.node.content}`))
+  }
+
+  test('纯文本跨块选区：首块尾段 + 中间整块 + 末块首段，全是内联片段', () => {
+    const bs = blocks([
+      { id: 'a', content: 'aaa' },
+      { id: 'b', content: 'bbb' },
+      { id: 'c', content: 'ccc' },
+    ])
+    const plan = planTextRangeClip(bs, range(offset('a', 1), offset('c', 2)))
+    expect(shape(plan)).toEqual(['text:aa', 'text:bbb', 'text:cc'])
+    expect(plan.wholeBlockIds).toEqual([])
+  })
+
+  test('选区里的非 text 块整块按 id 引用，端点偏移对它不起作用', () => {
+    const bs = blocks([
+      { id: 'a', content: 'start' },
+      { id: 'img', content: '![alt](url)', type: 'image' },
+      { id: 'code', content: 'const x = 1', type: 'code' },
+      { id: 'z', content: 'end' },
+    ])
+    const plan = planTextRangeClip(bs, range(offset('a', 2), offset('z', 1)))
+    expect(shape(plan)).toEqual(['text:art', 'ref:img', 'ref:code', 'text:e'])
+    expect(plan.wholeBlockIds).toEqual(['img', 'code'])
+  })
+
+  test('端点落在非 text 块上：该块整块入选（与表格/图片的删除口径一致）', () => {
+    const bs = blocks([
+      { id: 'a', content: 'hello' },
+      { id: 'table', content: '', type: 'table' },
+    ])
+    // 末点落在表格「第 3 个字符」：表格没有可切的字符，整块引用
+    expect(shape(planTextRangeClip(bs, range(offset('a', 2), offset('table', 3))))).toEqual(['text:llo', 'ref:table'])
+    // 首点落在表格上（反向拖拽）归一化后与正向同序
+    expect(shape(planTextRangeClip(bs, range(offset('table', 1), offset('a', 2))))).toEqual(['text:llo', 'ref:table'])
+    // 同一块内划选非 text 块：单个引用
+    expect(shape(planTextRangeClip(bs, range(offset('table', 0), offset('table', 2))))).toEqual(['ref:table'])
+  })
+
+  test('反向拖拽与正向得到同一份单元序列', () => {
+    const bs = blocks([
+      { id: 'a', content: 'aaa' },
+      { id: 't', content: '', type: 'table' },
+      { id: 'c', content: 'ccc' },
+    ])
+    const forward = planTextRangeClip(bs, range(offset('a', 1), offset('c', 2)))
+    const backward = planTextRangeClip(bs, range(offset('c', 2), offset('a', 1)))
+    expect(shape(backward)).toEqual(shape(forward))
+  })
+
+  test('空白片段不产出（与外部纯文本解析跳过空行一致），空选区无单元', () => {
+    const bs = blocks([
+      { id: 'a', content: '   ' },
+      { id: 't', content: '', type: 'table' },
+      { id: 'z', content: 'end' },
+    ])
+    expect(shape(planTextRangeClip(bs, range(offset('a', 0), offset('z', 0))))).toEqual(['ref:t'])
+    expect(shape(planTextRangeClip(bs, range(offset('z', 1), offset('z', 1))))).toEqual([])
+  })
+
+  test('文本片段保留切片范围内的行内格式与块级格式，不带字段与子块', () => {
+    const bs = [
+      makeBlock({
+        id: 'a',
+        content: 'abcdef',
+        format: {
+          paragraphStyle: 'callout',
+          inlineMarks: [
+            { start: 1, end: 3, bold: true },
+            { start: 4, end: 6, color: '--tag-color-2' },
+          ],
+        },
+      }),
+    ]
+    const plan = planTextRangeClip(bs, range(offset('a', 2), offset('a', 5)))
+    const node = plan.units[0]!.kind === 'inline' ? plan.units[0]!.node : null
+    expect(node?.content).toBe('cde')
+    expect(node?.id).toBeUndefined()
+    expect(node?.type).toBe('text')
+    expect(node?.properties).toBeNull()
+    expect(node?.children).toEqual([])
+    expect(node?.format?.paragraphStyle).toBe('callout')
+    // [1,3) bold 被切成 [0,1)；[4,6) 文字色被切成 [2,3)
+    expect(node?.format?.inlineMarks).toEqual([
+      { start: 0, end: 1, bold: true },
+      { start: 2, end: 3, color: '--tag-color-2' },
+    ])
   })
 })

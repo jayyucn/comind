@@ -106,4 +106,10 @@ export interface BlockClipRefPayload {
   /** 源页：一律记下（粘贴侧靠它定位整页块，不再依赖「内存里恰好有这些块」） */
   fromPageId: string | null
   ids: string[]
+  /**
+   * 混合载荷（跨块文本选区复制，ADR-0035）：按文档序排列的粘贴单元序列。
+   * 每项要么是整块引用（id，取粘贴那一刻的库内容，与 `ids` 同源），要么是无 id 的
+   * 内联节点（被切过的文本块，粘回即新建）。缺省 = 纯引用载荷，单元序列就是 `ids` 里的根。
+   */
+  items?: (string | BlockClipPayload)[]
 }

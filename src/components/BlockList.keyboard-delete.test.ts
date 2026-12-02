@@ -73,6 +73,13 @@ function dispatchDeleteKey(key: 'Backspace' | 'Delete'): KeyboardEvent {
   return ev
 }
 
+/** 文档级派发任意字符键（选中态打字），返回事件以便断言 defaultPrevented */
+function dispatchTypingKey(key: string): KeyboardEvent {
+  const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  document.body.dispatchEvent(ev)
+  return ev
+}
+
 async function flushAsync() {
   await flushPromises()
   await new Promise(r => setTimeout(r, 0))
@@ -714,6 +721,140 @@ describe('BlockList 多选删除落点（#122）', () => {
     expect(store.blocks.find(x => x.id === b.id)).toBeUndefined()
     expect(store.blocks.find(x => x.id === blank!.id)).toBeDefined()
     expect(editor.activeBlockId).toBe(blank!.id)
+
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 选中态直接打字：块选区 / 跨块文本选区都不是编辑态（焦点在 body），打字的字符
+ * 原本无处可落 —— 表现为「选中了一块，敲键盘毫无反应」。
+ * 期望：接管这次按键 → 删掉选区 → 把字符寄存在 editorStore，等落点编辑器挂载后补写
+ * （补写端见 `Block/index.vue` 的 `flushPendingTypedText`；本文件只钉分派与寄存）。
+ */
+describe('BlockList 选中态直接打字', () => {
+  let extractLinksSpy: MockInstance
+  // jsdom 未实现 Range.getClientRects / getBoundingClientRect；本组用例会激活块，
+  // ProseMirror 聚焦时 scrollIntoView → coordsAtPos → singleRect 会依次调这两个方法，
+  // 缺了就抛未捕获异常（与本仓 selection-geometry 测试补空矩形同法）。
+  let savedGetClientRects: PropertyDescriptor | undefined
+  let savedGetBoundingClientRect: PropertyDescriptor | undefined
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    extractLinksSpy = vi
+      .spyOn(getCoreClient()!, 'extractLinksFromContent')
+      .mockResolvedValue([])
+    savedGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    savedGetBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    })
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      writable: true,
+      value: () => new DOMRect(0, 0, 0, 0),
+    })
+  })
+
+  afterEach(() => {
+    extractLinksSpy.mockRestore()
+    if (savedGetClientRects) Object.defineProperty(Range.prototype, 'getClientRects', savedGetClientRects)
+    else delete (Range.prototype as unknown as Record<string, unknown>).getClientRects
+    if (savedGetBoundingClientRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', savedGetBoundingClientRect)
+    else delete (Range.prototype as unknown as Record<string, unknown>).getBoundingClientRect
+  })
+
+  test('跨块文本选区 + 字母键：接管并删除选区，字符进入寄存位', async () => {
+    const store = useBlockStore()
+    const editor = useEditorStore()
+    const pageId = 'page-typing-text-range'
+    const a = await store.createBlock({ pageId, content: 'hello' })
+    const b = await store.createBlock({ pageId, content: 'world' })
+
+    const wrapper = mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    selection.startTextTracking({ blockId: a.id, offset: 2 }, { x: 0, y: 0 })
+    selection.updateTextDrag({ blockId: b.id, offset: 3 })
+    selection.finalizeTextDrag()
+
+    const setPendingSpy = vi.spyOn(editor, 'setPendingTypedText')
+    const ev = dispatchTypingKey('x')
+    await flushAsync()
+
+    expect(ev.defaultPrevented).toBe(true)
+    expect(setPendingSpy).toHaveBeenCalledWith('x')
+    expect(selection.textRange.value).toBeNull()
+    expect(store.blocks.find(x => x.id === a.id)?.content).toBe('held')
+    expect(store.blocks.find(x => x.id === b.id)).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  test('块选区 + 空格键：接管（空格默认会被浏览器拿去滚页面）', async () => {
+    const store = useBlockStore()
+    const editor = useEditorStore()
+    const pageId = 'page-typing-block-space'
+    const keep = await store.createBlock({ pageId, content: 'keep' })
+    const drop = await store.createBlock({ pageId, content: 'drop' })
+
+    const wrapper = mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    selection.toggleBlock(drop.id, pageId)
+
+    const setPendingSpy = vi.spyOn(editor, 'setPendingTypedText')
+    const ev = dispatchTypingKey(' ')
+    await flushAsync()
+    await flushAsync()
+
+    expect(ev.defaultPrevented).toBe(true)
+    expect(setPendingSpy).toHaveBeenCalledWith(' ')
+    expect(store.blocks.find(x => x.id === drop.id)).toBeUndefined()
+    expect(store.blocks.find(x => x.id === keep.id)).toBeDefined()
+
+    wrapper.unmount()
+  })
+
+  test('无选区 + 字母键：不接管（保留编辑器/浏览器默认输入）', async () => {
+    const store = useBlockStore()
+    const editor = useEditorStore()
+    const pageId = 'page-typing-no-selection'
+    await store.createBlock({ pageId, content: 'plain' })
+
+    const wrapper = mountBlockList(pageId)
+
+    const setPendingSpy = vi.spyOn(editor, 'setPendingTypedText')
+    const ev = dispatchTypingKey('x')
+    await flushAsync()
+
+    expect(ev.defaultPrevented).toBe(false)
+    expect(setPendingSpy).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  test('Ctrl+字母：不算打字，不接管（快捷键照旧走各自分派）', async () => {
+    const store = useBlockStore()
+    const editor = useEditorStore()
+    const pageId = 'page-typing-ctrl'
+    const keep = await store.createBlock({ pageId, content: 'keep' })
+    const drop = await store.createBlock({ pageId, content: 'drop' })
+
+    const wrapper = mountBlockList(pageId)
+    const selection = getSelection(wrapper)
+    selection.toggleBlock(drop.id, pageId)
+
+    const setPendingSpy = vi.spyOn(editor, 'setPendingTypedText')
+    const ev = new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true })
+    document.body.dispatchEvent(ev)
+    await flushAsync()
+
+    expect(ev.defaultPrevented).toBe(false)
+    expect(setPendingSpy).not.toHaveBeenCalled()
+    expect(selection.anchorIds.has(drop.id)).toBe(true)
+    expect(store.blocks.find(x => x.id === keep.id)).toBeDefined()
 
     wrapper.unmount()
   })

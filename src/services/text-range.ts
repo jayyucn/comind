@@ -1,7 +1,7 @@
-import type { Block } from '../types/block'
+import type { Block, BlockClipPayload } from '../types/block'
 import { buildInlineLinkLiteral } from '../utils/inline-link'
 import type { InlineMarkRange } from '../utils/inline-marks'
-import { normalizeInlineMarks, readInlineMarks, shiftInlineMarks, sliceInlineMarks } from '../utils/inline-marks'
+import { normalizeInlineMarks, readInlineMarks, shiftInlineMarks, sliceInlineMarks, writeInlineMarks } from '../utils/inline-marks'
 import { renderedOffsetToEncodedOffset } from './render-text'
 import { cellRangeHasContent } from './table-cell-range'
 import { readTableData, serializeTableTsv } from './table-model'
@@ -168,12 +168,89 @@ export function textRangeToText(blocks: Block[], range: TextRange): string {
   return parts.join('\n')
 }
 
-/** 表格块的整表文本（TSV）；整表为空时不产出（避免选到空表却粘出一堆制表符） */
+/** 整表为空时不产出（避免选到空表却粘出一堆制表符） */
 function tableBlockText(block: Block): string {
   const data = readTableData(block.format)
   const range = { row1: 0, col1: 0, row2: data.rows.length - 1, col2: (data.rows[0]?.length ?? 1) - 1 }
   if (!cellRangeHasContent(data, range)) return ''
   return serializeTableTsv(data)
+}
+
+/**
+ * 文本选区复制计划里的一个粘贴单元（文档序）：
+ * - `ref`：整块入选，按 id 引用（粘贴时回库取，与块选区复制同一条通道）；
+ * - `inline`：被切过的文本块，内容随载荷走，粘回即新建（无 id）。
+ */
+export type TextRangeClipUnit =
+  | { kind: 'ref'; blockId: string }
+  | { kind: 'inline'; node: BlockClipPayload }
+
+export interface TextRangeClipPlan {
+  units: TextRangeClipUnit[]
+  /** 整块入选的块 id（文档序） */
+  wholeBlockIds: string[]
+}
+
+/**
+ * 规划文本选区的复制单元。只有 `type === 'text'` 的块有「切一半」的语义；其余类型
+ * （表格 / 代码块 / 图片 / 分割线 / 查询块……）整块入选、按 id 引用，端点偏移对它们没有意义。
+ *
+ * 文本块沿用纯文本复制的口径：首块取尾段、中间块取整块、末块取首段，**不保留层级**
+ * （子块各成一个单元，与 `textRangeToText` 的逐行输出一致）；空白片段不产出
+ * （与外部纯文本解析「跳过空行」一致）。
+ */
+export function planTextRangeClip(blocks: Block[], range: TextRange): TextRangeClipPlan {
+  const { start, end, middleBlockIds } = normalizeTextRange(blocks, range)
+  const byId = new Map(blocks.map(b => [b.id, b]))
+  const startBlock = byId.get(start.blockId)
+  const endBlock = byId.get(end.blockId)
+  const units: TextRangeClipUnit[] = []
+  if (!startBlock || !endBlock) return { units, wholeBlockIds: [] }
+
+  const pushBlock = (block: Block, from: number | null, to: number | null): void => {
+    if (block.type !== 'text') {
+      units.push({ kind: 'ref', blockId: block.id })
+      return
+    }
+    const node = sliceTextBlock(block, from, to)
+    if (node) units.push({ kind: 'inline', node })
+  }
+
+  if (start.blockId === end.blockId) {
+    pushBlock(startBlock, start.offset, end.offset)
+  } else {
+    pushBlock(startBlock, start.offset, null)
+    for (const id of middleBlockIds) {
+      const b = byId.get(id)
+      if (b) pushBlock(b, null, null)
+    }
+    pushBlock(endBlock, null, end.offset)
+  }
+  return {
+    units,
+    wholeBlockIds: units.flatMap(u => (u.kind === 'ref' ? [u.blockId] : [])),
+  }
+}
+
+/**
+ * 文本块切片 → 内联节点（`from` / `to` 为渲染文本偏移，null 表示取到块边界）。
+ * 行内格式（粗体 / 颜色等）随切片保留；块级格式（段落样式等）原样带走。
+ * 片段去空白后为空时返回 null（不产出空块）。
+ */
+function sliceTextBlock(block: Block, from: number | null, to: number | null): BlockClipPayload | null {
+  const len = block.content.length
+  const lo = Math.min(from === null ? 0 : renderedOffsetToEncodedOffset(block.content, block.renderSegments, from), len)
+  const hi = Math.min(to === null ? len : renderedOffsetToEncodedOffset(block.content, block.renderSegments, to), len)
+  const content = block.content.slice(lo, hi)
+  if (content.trim() === '') return null
+  const marks = readInlineMarks(block.format, len)
+  return {
+    content,
+    type: block.type,
+    format: writeInlineMarks(block.format, normalizeInlineMarks(sliceInlineMarks(marks, lo, hi), content.length)),
+    properties: null,
+    children: [],
+  }
 }
 
 /**
