@@ -20,6 +20,7 @@ import type { CrossBlockSelection } from '../../../../composables/useCrossBlockS
 import { useBlockStore } from '../../../../stores/blocks'
 import { useEditorStore } from '../../../../stores/editor'
 import { assetStorage } from '../../../../utils/asset'
+import { showCopyFeedback } from '../../../../utils/copy-feedback'
 import { openImageFileDialog } from '../../../../utils/imagePicker'
 import ImageLightbox from './ImageLightbox.vue'
 
@@ -77,7 +78,16 @@ onBeforeUnmount(() => {
 const lightboxOpen = ref(false)
 const cropOpen = ref(false)
 const cropRect = ref<{ x: number; y: number; w: number; h: number } | null>(null)
+
+// ── 裁剪局部提示（与内容复制的全局 toast 分开）──
 const flashMsg = ref('')
+let flashTimer: number | undefined
+function flash(msg: string) {
+  flashMsg.value = msg
+  if (flashTimer) clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => (flashMsg.value = ''), 1400)
+}
+onBeforeUnmount(() => flashTimer && clearTimeout(flashTimer))
 
 watch(
   () => props.content,
@@ -156,32 +166,29 @@ function cancelDesc() {
   editingDesc.value = false
 }
 
-// ── 短暂提示 ──
-let flashTimer: number | undefined
-function flash(msg: string) {
-  flashMsg.value = msg
-  if (flashTimer) clearTimeout(flashTimer)
-  flashTimer = window.setTimeout(() => (flashMsg.value = ''), 1400)
-}
-onBeforeUnmount(() => flashTimer && clearTimeout(flashTimer))
-
 // ── 操作 ──
 async function copyImage() {
-  if (!parsed.value) return
+  if (!parsed.value) {
+    showCopyFeedback(editorStore.showToast, false)
+    return
+  }
   const url = parsed.value.url
   try {
     if (url.startsWith('asset://')) {
       const id = url.slice(8)
       const asset = await assetStorage.get(id)
-      if (!asset) return
+      if (!asset) {
+        showCopyFeedback(editorStore.showToast, false)
+        return
+      }
       await navigator.clipboard.write([new ClipboardItem({ [asset.mimeType]: asset.blob })])
     } else {
       const blob = await (await fetch(url)).blob()
       await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })])
     }
-    flash('已复制图片')
+    showCopyFeedback(editorStore.showToast, true)
   } catch {
-    flash('复制失败')
+    showCopyFeedback(editorStore.showToast, false)
   }
 }
 

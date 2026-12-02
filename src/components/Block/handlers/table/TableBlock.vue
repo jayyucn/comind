@@ -84,6 +84,7 @@ import {
 } from '../../../../services/table-model'
 import { useBlockStore } from '../../../../stores/blocks'
 import { useEditorStore } from '../../../../stores/editor'
+import { showCopyFeedback } from '../../../../utils/copy-feedback'
 import {
   clearInlineMarkRange,
   type InlineMarkAttrs,
@@ -1561,20 +1562,16 @@ async function runRange(
   await action(range)
 }
 
-/** 复制范围：内部剪贴板（矩形）+ 系统剪贴板（TSV） */
-async function copyRange(range: CellRange) {
+/** 复制范围：内部剪贴板（矩形）+ 系统剪贴板（TSV）；返回系统剪贴板是否写入成功 */
+async function copyRange(range: CellRange): Promise<boolean> {
   const data = dataSnapshot.value
-  if (!isWithinTable(data, range)) return
+  if (!isWithinTable(data, range)) return false
   setTableClipboard(cellRangeToMatrix(data, range))
-  try {
-    await writePlainTextToClipboard(cellRangeToTsv(data, range))
-  } catch {
-    // 系统剪贴板不可用（无权限 / 非安全上下文）：内部剪贴板已写入，剪切/复制照常成立
-  }
+  return writePlainTextToClipboard(cellRangeToTsv(data, range))
 }
 
 /** 剪切范围 = 复制 + 清空内容（结构保留） */
-async function cutRange(range: CellRange) {
+async function cutRange(range: CellRange): Promise<void> {
   await copyRange(range)
   if (!cellRangeHasContent(dataSnapshot.value, range)) return
   applyData(clearCellRange(dataSnapshot.value, range))
@@ -1678,7 +1675,9 @@ function moveColumnInRange(range: CellRange, delta: -1 | 1) {
 }
 
 // 模板用的零参包装：把「当前范围」交给 runRange 统一冻结
-const copyRangeAction = () => runRange(copyRange, { editable: false })
+const copyRangeAction = () => runRange(async (range) => {
+  showCopyFeedback(editorStore.showToast, await copyRange(range))
+}, { editable: false })
 const cutRangeAction = () => runRange(cutRange)
 const pasteRangeAction = () => runRange(pasteRange)
 const clearRangeAction = () => runRange(clearRange)

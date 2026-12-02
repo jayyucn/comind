@@ -25,6 +25,8 @@ import {
   replaceActiveChip,
 } from '../../../../services/web-link-editor-actions'
 import { useBlockStore } from '../../../../stores/blocks'
+import { useEditorStore } from '../../../../stores/editor'
+import { showCopyFeedback } from '../../../../utils/copy-feedback'
 import {
   WEB_LINK_VIEW_LABELS,
   WEB_LINK_VIEWS,
@@ -33,6 +35,7 @@ import {
 import { chipAliasForView, chipMetaTitleOf, findWebLinkChip, webLinkChipMarkdown } from '../../../../utils/web-link-chip'
 
 const { target, hide, cancelHide, scheduleHide, setPinned, viewMenuOpen, selectionActive } = useWebLinkChipToolbar()
+const editorStore = useEditorStore()
 
 const editing = ref(false)
 const draftTitle = ref('')
@@ -62,6 +65,12 @@ const hideTitleRow = computed(() => {
 async function run(action: () => unknown | Promise<unknown>): Promise<void> {
   await action()
   hide()
+}
+
+async function copyLink() {
+  const url = target.value?.url
+  if (!url) return
+  showCopyFeedback(editorStore.showToast, await copyWebLinkUrl(url))
 }
 
 /** 指针停在悬浮条上：冻结目标，宿主的离场定时器不得把面板抽走 */
@@ -313,7 +322,7 @@ async function switchTo(view: WebLinkView): Promise<void> {
             type="button"
             class="wl-toolbar-btn"
             title="复制原始链接"
-            @click="run(() => copyWebLinkUrl(target!.url))"
+            @click="run(copyLink)"
           >
             <Copy :size="13" />
             <span>复制链接</span>

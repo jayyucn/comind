@@ -169,6 +169,9 @@ A paste scenario where a block is selected or focused (not editing inline text).
 ### Clipboard Source Priority (剪贴板源优先级)
 For external paste, `text/html` takes precedence over `text/plain` (richer structure: paragraphs / lists / headings). See ADR-0026 D2.
 
+### Content Copy Feedback (内容复制反馈)
+The uniform user-facing acknowledgement when a block's own content — code text, image binary, raw link URL, or table range TSV — is written to the OS clipboard. Distinct from **Block Clipboard Payload**, which is structured data for copy/paste *within* comind; content copy targets *outside* applications and carries no internal MIME. Every content-copy button reports both outcomes through the global toast channel: `已复制` on success, `复制失败` on failure, at a shortened duration so the lightweight action does not linger. Cut actions stay silent. _Avoid_: block copy, 拷贝, clipboard payload.
+
 ### Selection (选区)
 The user's currently active selected state. At any moment it is exactly one of **Block Selection** or **Text Range** — the two are mutually exclusive. See ADR-0035. _Avoid_: 选中集, highlight.
 

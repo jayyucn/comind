@@ -10,7 +10,7 @@ import { useBlockMenuActions } from './useBlockMenuActions'
 /** 只打真实剪贴板写入口，序列化仍走真实实现（要验子树/字段值有没有随行） */
 vi.mock('../../../services/block-clipboard', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/block-clipboard')>()
-  return { ...actual, writeClipboardPayload: vi.fn(async () => {}) }
+  return { ...actual, writeClipboardPayload: vi.fn(async () => true) }
 })
 
 vi.mock('../../../services/external-paste-parse', async (importOriginal) => {
@@ -93,6 +93,31 @@ describe('useBlockMenuActions — 块入口菜单的通用动作', () => {
       expect(payload.blocks[0].children.map((c) => c.content)).toEqual(['子块'])
       // 字段值取自块上快照（缓存为空时回退），类型一并带上
       expect(payload.blocks[0].properties?.status).toEqual({ value: 'Todo', type: 'select' })
+    })
+
+    it('写入成功弹成功 toast，失败弹错误 toast', async () => {
+      const blockStore = useBlockStore()
+      const editorStore = useEditorStore()
+      blockStore.blocks = [mkBlock({ id: 'b1' })]
+      const toast = vi.spyOn(editorStore, 'showToast').mockImplementation(() => {})
+
+      await useBlockMenuActions(() => 'b1').copyBlock()
+      expect(toast).toHaveBeenCalledWith('已复制', 'success', 1500)
+
+      vi.mocked(writeClipboardPayload).mockResolvedValueOnce(false)
+      await useBlockMenuActions(() => 'b1').copyBlock()
+      expect(toast).toHaveBeenLastCalledWith('复制失败', 'error', 1500)
+    })
+
+    it('剪切不弹 toast', async () => {
+      const blockStore = useBlockStore()
+      const editorStore = useEditorStore()
+      blockStore.blocks = [mkBlock({ id: 'b1' })]
+      vi.spyOn(blockStore, 'deleteBlock').mockResolvedValue(undefined)
+      const toast = vi.spyOn(editorStore, 'showToast').mockImplementation(() => {})
+
+      await useBlockMenuActions(() => 'b1').cutBlock()
+      expect(toast).not.toHaveBeenCalled()
     })
   })
 

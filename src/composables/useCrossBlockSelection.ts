@@ -63,6 +63,22 @@ export interface CellSelection {
   head: CellRef
 }
 
+/**
+ * 代码块内拖拽手势（普通左键按下在代码块 `.cm-content` 上）。
+ *
+ * 代码块的选字归 CodeMirror 自己：本手势不产生文本选区，只决定两件事 ——
+ * `phase: 'inner'` 时指针仍在代码卡片内，选字完全交给 CM；指针离开卡片后转
+ * `phase: 'block'`，由本模块的块选区接管（代码块作锚点、可继续扩展）。
+ * 回拖进卡片则回退为 `inner`（CM 的拖拽会话未中断，无需重建选区）。
+ *
+ * 与文本拖拽临时量一样，不参与选区互斥；`blockId` 是本次手势的代码块。
+ */
+export interface CodeInnerDrag {
+  blockId: string
+  start: { x: number; y: number }
+  phase: 'inner' | 'block'
+}
+
 /** 选区状态（判别联合）：块选区、文本选区与格选区三者互斥，由结构保证 */
 type SelectionState =
   | { kind: 'none' }
@@ -100,6 +116,8 @@ export function useCrossBlockSelection() {
   /** 文本拖拽起始屏幕坐标（用于与单击区分的最小位移阈值） */
   const textDragStartPoint = ref<{ x: number; y: number } | null>(null)
   const isTextDragging = ref(false)
+  /** 代码块内拖拽手势（见 CodeInnerDrag）：选字归 CM，离开卡片后移交块选区 */
+  const codeInnerDrag = ref<CodeInnerDrag | null>(null)
 
   /** 唯一写入口：进入块态即无文本选区，进入文本态即无块选区；空块选区归一为「无选区」 */
   function transition(next: SelectionState) {
@@ -265,9 +283,11 @@ export function useCrossBlockSelection() {
    * excludeRootId：页面根 Block 不参与渲染/选区（与 buildTree 一致）。
    */
   function selectAll(pageId: string, excludeRootId: string | null = null) {
-    // 中断进行中的拖拽/文本拖拽态，避免随后的 mouseup finalizeSelection 用空选区覆盖新选区
+    // 中断进行中的拖拽/文本拖拽/代码块内拖拽态，避免随后的 mouseup finalizeSelection
+    // 用空选区覆盖新选区
     clearTracking()
     clearTextTracking()
+    clearCodeInnerDrag()
     const ids = new Set<string>()
     for (const block of blockStore.getBlocksByPage(pageId)) {
       if (block.id === excludeRootId) continue
@@ -285,6 +305,7 @@ export function useCrossBlockSelection() {
   function selectBlocks(ids: Iterable<string>) {
     clearTracking()
     clearTextTracking()
+    clearCodeInnerDrag()
     transition({ kind: 'block', ids: new Set(ids), phase: 'committed' })
   }
 
@@ -384,6 +405,30 @@ export function useCrossBlockSelection() {
   /** 仅清文本选区（块选区不受影响） */
   function clearTextSelection() {
     if (state.value.kind === 'text') transition({ kind: 'none' })
+  }
+
+  // ── 代码块内拖拽（选字归 CodeMirror，离开卡片移交块选区）──
+
+  /**
+   * 起手：清掉既有选区与其它手势的拖拽态，记录代码块与按下点。
+   * 与文本拖拽起手同口径（新手势先整体替换为「无选区」）。
+   */
+  function startCodeInnerDrag(blockId: string, start: { x: number; y: number }) {
+    clearTracking()
+    clearTextTracking()
+    transition({ kind: 'none' })
+    codeInnerDrag.value = { blockId, start, phase: 'inner' }
+  }
+
+  /** 切换归属：inner（CM 选字）↔ block（块选区） */
+  function setCodeInnerDragPhase(phase: CodeInnerDrag['phase']) {
+    const drag = codeInnerDrag.value
+    if (drag) codeInnerDrag.value = { ...drag, phase }
+  }
+
+  /** 手势结束或中断：只清临时量，不改选区 */
+  function clearCodeInnerDrag() {
+    codeInnerDrag.value = null
   }
 
   /**
@@ -553,8 +598,12 @@ export function useCrossBlockSelection() {
    * 两个出口写的是同一份载荷，唯一的差别就是这个意图标记 —— 少了它，「复制后源块被删」
    * 会被粘贴侧误判成剪切而把原文搬走。
    */
-  async function copyToClipboard(op: 'cut' | 'copy' = 'copy') {
-    const roots = resolveClipRoots()
+  /**
+   * 复制块选区到剪贴板。`ids` 供块左侧「复制当前块」入口复用同一条 v3 通道：
+   * 不碰 anchorIds（不改选区、不闪色带），只把待复制的块临时当作森林顶层。
+   */
+  async function copyToClipboard(op: 'cut' | 'copy' = 'copy', ids?: Iterable<string>) {
+    const roots = resolveClipRoots(ids)
     const payload = serializeBlocks(
       roots,
       {
@@ -586,15 +635,16 @@ export function useCrossBlockSelection() {
   }
 
   /** 森林顶层 = 文档序锚点中非「另一锚点后代」者；子树完整递归（D8/D10） */
-  function resolveClipRoots(): Block[] {
-    if (anchorIds.size === 0) return []
+  function resolveClipRoots(ids?: Iterable<string>): Block[] {
+    const source = ids ? new Set(ids) : anchorIds
+    if (source.size === 0) return []
 
-    const anchors = sortByDocumentOrderIds(anchorIds, blockStore.blocks)
+    const anchors = sortByDocumentOrderIds(source, blockStore.blocks)
 
     const isUnderAnchor = (block: Block): boolean => {
       let pid: string | null = block.parentId
       while (pid) {
-        if (anchorIds.has(pid)) return true
+        if (source.has(pid)) return true
         pid = blockStore.blocks.find(b => b.id === pid)?.parentId ?? null
       }
       return false
@@ -638,6 +688,7 @@ export function useCrossBlockSelection() {
     textDragAnchor,
     textDragStartPoint,
     isTextDragging,
+    codeInnerDrag,
     textRange,
     clearSelection,
     clearTracking,
@@ -656,6 +707,9 @@ export function useCrossBlockSelection() {
     updateTextDrag,
     finalizeTextDrag,
     clearTextTracking,
+    startCodeInnerDrag,
+    setCodeInnerDragPhase,
+    clearCodeInnerDrag,
     clearTextSelection,
     copyTextToClipboard,
     deleteTextSelection,

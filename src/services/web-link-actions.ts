@@ -64,10 +64,11 @@ export async function removeChipLink(blockId: string, start: number, end: number
   return true
 }
 
-/** 复制原始链接（悬浮条的复制项） */
-export async function copyWebLinkUrl(url: string): Promise<void> {
+/** 复制原始链接（悬浮条的复制项）：返回是否真正写入系统剪贴板 */
+export async function copyWebLinkUrl(url: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(url)
+    return true
   } catch {
     const ta = document.createElement('textarea')
     ta.value = url
@@ -75,8 +76,9 @@ export async function copyWebLinkUrl(url: string): Promise<void> {
     ta.style.opacity = '0'
     document.body.appendChild(ta)
     ta.select()
-    document.execCommand('copy')
+    const ok = document.execCommand('copy')
     ta.remove()
+    return ok
   }
 }
 

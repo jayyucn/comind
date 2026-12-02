@@ -13,6 +13,7 @@ import {
   readOsClipboardInternalJson,
   serializeBlocks,
   writeClipboardPayload,
+  writePlainTextToClipboard,
 } from './block-clipboard'
 import type { Block, BlockClipPayload, BlockClipboardPayload } from '../types/block'
 
@@ -318,6 +319,37 @@ describe('writeClipboardPayload — 落盘与降级链', () => {
     await writeClipboardPayload(payload)
 
     expect(execCommand).toHaveBeenCalledWith('copy')
+  })
+})
+
+describe('writePlainTextToClipboard — 写入结果', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function stubExec(ok: boolean) {
+    const execCommand = vi.fn().mockReturnValue(ok)
+    vi.stubGlobal('document', {
+      createElement: vi.fn().mockReturnValue({ value: '', style: {}, select: vi.fn() }),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+      execCommand,
+    })
+    return execCommand
+  }
+
+  test('writeText 成功 → true', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    expect(await writePlainTextToClipboard('TSV')).toBe(true)
+  })
+
+  test('writeText 失败、execCommand 成功 → true', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+    stubExec(true)
+    expect(await writePlainTextToClipboard('TSV')).toBe(true)
+  })
+
+  test('两级都失败 → false', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+    stubExec(false)
+    expect(await writePlainTextToClipboard('TSV')).toBe(false)
   })
 })
 

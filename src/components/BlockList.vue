@@ -241,8 +241,92 @@ function handleBlankAreaMousedown(e: MouseEvent) {
 
 // ── 跨 Block 选区事件处理 ──
 const TEXT_DRAG_THRESHOLD_PX = 4
+/** 代码块卡内拖拽：离开卡片的最小位移（与文本拖拽同口径） */
+const CODE_CARD_EXIT_THRESHOLD_PX = 4
+/** 已移交块选区后，回退进卡片的迟滞（防止沿边界抖动导致两种模式反复切换） */
+const CODE_CARD_HYSTERESIS_PX = 4
+
+/** 本 pane 内代码块的代码内容区矩形；多 pane 同页时必须限定在本实例根节点内 */
+function codeBlockContentRect(blockId: string): DOMRect | null {
+  const blockEl = rootEl.value?.querySelector(`[data-block-id="${blockId}"]`) as HTMLElement | null
+  const contentEl = blockEl?.querySelector('.block-content') as HTMLElement | null
+  const rect = contentEl?.getBoundingClientRect() ?? null
+  return rect && rect.width > 0 && rect.height > 0 ? rect : null
+}
+
+/** 点是否落在矩形内；inset 供回退方向留迟滞 */
+function pointInRect(x: number, y: number, rect: DOMRect, inset = 0): boolean {
+  return x >= rect.left + inset && x <= rect.right - inset
+    && y >= rect.top + inset && y <= rect.bottom - inset
+}
+
+/** 指针下的块 id（留白 / 非块区域为 null） */
+function blockIdAtPoint(x: number, y: number): string | null {
+  const el = document.elementFromPoint(x, y)
+  return (el?.closest('[data-block-id]') as HTMLElement | null)?.dataset.blockId ?? null
+}
+
+/** 块选区 = 代码块 → 指针下块 的连续范围；指针不在块上时只选代码块自身（含后代） */
+function updateCodeBlockRange(anchorId: string, targetId: string | null): void {
+  const target = targetId && targetId !== anchorId ? targetId : anchorId
+  const range = selection.computeRange(target, props.pageId)
+  selection.selectedIds.clear()
+  for (const id of range) {
+    selection.selectedIds.add(id)
+  }
+}
+
+/**
+ * 代码块内拖拽（见 useCrossBlockSelection 的 codeInnerDrag）：
+ * - 卡内：选字完全归 CodeMirror，comind 不做任何选区动作；
+ * - 离开卡片：移交块选区（代码块作锚点，继续随指针扩展）；
+ * - 回拖进卡片：回退为 CM 选字（CM 的拖拽会话未中断）。
+ */
+function handleCodeInnerDragMove(e: MouseEvent): void {
+  const drag = selection.codeInnerDrag.value
+  if (!drag) return
+  const rect = codeBlockContentRect(drag.blockId)
+  if (!rect) return
+
+  if (drag.phase === 'inner') {
+    const moved = Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y)
+    if (moved < CODE_CARD_EXIT_THRESHOLD_PX || pointInRect(e.clientX, e.clientY, rect)) return
+    selection.setCodeInnerDragPhase('block')
+    selection.startTracking(drag.blockId)
+    selection.isDragging.value = true
+    updateCodeBlockRange(drag.blockId, blockIdAtPoint(e.clientX, e.clientY))
+    return
+  }
+
+  if (pointInRect(e.clientX, e.clientY, rect, CODE_CARD_HYSTERESIS_PX)) {
+    selection.clearTracking()
+    selection.setCodeInnerDragPhase('inner')
+    return
+  }
+  updateCodeBlockRange(drag.blockId, blockIdAtPoint(e.clientX, e.clientY))
+}
+
+/** 块选区固化后清掉代码块里 CM 的内部选区与原生选区残留（只留块高亮） */
+function collapseCodeSelection(blockId: string): void {
+  const blockEl = rootEl.value?.querySelector(`[data-block-id="${blockId}"]`) as HTMLElement | null
+  const cmDom = blockEl?.querySelector('.cm-editor') as HTMLElement | null
+  const view = cmDom ? EditorView.findFromDOM(cmDom) : null
+  if (view) {
+    view.dispatch({ selection: { anchor: view.state.selection.main.head } })
+  }
+  const sel = window.getSelection()
+  if (sel && !sel.isCollapsed && sel.anchorNode && blockEl?.contains(sel.anchorNode)) {
+    sel.removeAllRanges()
+  }
+}
 
 function handleDocMouseMove(e: MouseEvent) {
+  // 代码块内拖拽：卡内选字归 CM，离开卡片移交块选区（ADR-0035 修订）
+  if (selection.codeInnerDrag.value) {
+    handleCodeInnerDragMove(e)
+    return
+  }
+
   // 文本选区拖拽（内容区起点，ADR-0035 D1）
   if (selection.textDragAnchor.value) {
     if (!selection.isTextDragging.value) {
@@ -329,6 +413,26 @@ function handleDocMouseUp(e: MouseEvent) {
       lastClickedBlockId = null
     }
   }
+  // 代码块内拖拽收场：按最终相位分流（块选区固化 / 卡内单击激活）
+  const codeDrag = selection.codeInnerDrag.value
+  if (codeDrag) {
+    selection.clearCodeInnerDrag()
+    if (codeDrag.phase === 'block') {
+      if (selection.isDragging.value) selection.finalizeSelection()
+      else selection.clearTracking()
+      collapseCodeSelection(codeDrag.blockId)
+      // 块全选 = 选中若干块而非编辑某块：结束编辑态（与 commitPageBlockSelection 同口径）
+      editorStore.deactivateBlock()
+      return
+    }
+    const moved = Math.hypot(e.clientX - codeDrag.start.x, e.clientY - codeDrag.start.y)
+    if (moved < CODE_CARD_EXIT_THRESHOLD_PX) {
+      // 未拖：沿用旧语义 —— 单击代码块进编辑态
+      editorStore.activateBlock(codeDrag.blockId)
+    }
+    return
+  }
+
   // 文本选区拖拽结束：固化选区
   if (selection.isTextDragging.value) {
     selection.finalizeTextDrag()
@@ -754,6 +858,23 @@ function isCodeSelectionAll(target: HTMLElement): boolean {
   return view.state.doc.length === 0 || (from === 0 && to === view.state.doc.length)
 }
 
+/**
+ * 把代码块内的 CM 选区设为全文；返回是否找到了活动的 view。
+ *
+ * `userEvent: 'select.pointer'` 是刻意借用的：CM 只在聚焦、指针拖选或 DOM 已有选区时
+ * 把内部选区同步到原生 DOM。只读代码块不可聚焦，纯键盘路径没有指针事件，不加这个
+ * 标记就会出现「CM 状态已全选、屏幕上却没有任何选区」。
+ */
+function selectAllCodeInBlock(blockId: string, target: HTMLElement | null): boolean {
+  const editorDom = (target?.closest('.cm-editor') as HTMLElement | null)
+    ?? (rootEl.value?.querySelector(`[data-block-id="${blockId}"] .cm-editor`) as HTMLElement | null)
+  if (!editorDom) return false
+  const view = EditorView.findFromDOM(editorDom)
+  if (!view) return false
+  view.dispatch({ selection: { anchor: 0, head: view.state.doc.length }, userEvent: 'select.pointer' })
+  return true
+}
+
 /** 当前表格单元格是否已全选；空单元格没有文本阶段，直接视为已覆盖。 */
 function isCellSelectionAll(cell: HTMLElement): boolean {
   if (!cell.textContent) return true
@@ -768,11 +889,13 @@ function isCellSelectionAll(cell: HTMLElement): boolean {
 }
 
 /** 非 text 块升级为整页块全选：清掉原生文本选区并退出编辑态。 */
-function commitPageBlockSelection(e?: KeyboardEvent) {
+function commitPageBlockSelection(e?: KeyboardEvent, codeBlockId?: string) {
   if (e) {
     e.preventDefault()
     e.stopPropagation()
   }
+  // 代码块：CM 内部选区与原生 Selection 都要收掉，否则块高亮下面还压着一层代码选字
+  if (codeBlockId) collapseCodeSelection(codeBlockId)
   collapseResidualNativeSelection()
   selection.selectAll(props.pageId, rootBlockId.value)
   editorStore.deactivateBlock()
@@ -831,9 +954,22 @@ function handleDocKeyDownCapture(e: KeyboardEvent) {
         return
       }
       if (block?.type === 'code') {
+        if (selection.isBlockSelected(ctxBlockId)) {
+          commitPageBlockSelection(e, ctxBlockId)
+          return
+        }
         const target = e.target as HTMLElement | null
-        if (selection.isBlockSelected(ctxBlockId) || (target && isCodeSelectionAll(target))) {
-          commitPageBlockSelection(e)
+        if (target && isCodeSelectionAll(target)) {
+          commitPageBlockSelection(e, ctxBlockId)
+          return
+        }
+        // 第一次：程序化全选代码。只读态 contentDOM 不可聚焦、CM 的 keymap 收不到
+        // Ctrl+A，不能指望 native 先选一遍；这里直接改 CM 选区，第二次再按同一判据升级。
+        if (selectAllCodeInBlock(ctxBlockId, target)) {
+          e.preventDefault()
+          e.stopPropagation()
+          lastCtrlA.blockId = ctxBlockId
+          lastCtrlA.at = Date.now()
         }
         return
       }

@@ -25,7 +25,7 @@ import './handlers/web-link'
 
 import type { EditorView } from '@codemirror/view'
 import type { Editor } from '@tiptap/core'
-import { ChevronDown, GripVertical, Heading1, Heading2, Heading3, List, ListOrdered, Type } from 'lucide-vue-next'
+import { ChevronDown, Copy, GripVertical, Heading1, Heading2, Heading3, List, ListOrdered, Type } from 'lucide-vue-next'
 import { computed, defineComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 
 import { useBlockEntryMenuExtra } from '../../composables/useBlockEntryMenuExtra'
@@ -53,6 +53,7 @@ import {
   calloutToneOf,
   DEFAULT_CALLOUT_TONE,
 } from '../../utils/callout'
+import { showCopyFeedback } from '../../utils/copy-feedback'
 import { hasHiddenAncestor } from '../../utils/element-visibility'
 import { mapInlineMarkOffsets, readInlineMarks } from '../../utils/inline-marks'
 import {
@@ -143,6 +144,14 @@ const hasSelectedAncestor = computed(() => {
 const isSelected = computed(() => {
   if (!selection) return false
   return selection.isBlockSelected(blockId.value)
+})
+/**
+ * 代码块内拖拽已离开卡片、块选区接管期间：遮蔽 CM 的选区与光标，只留块选区色带。
+ * 回拖进卡片后相位回到 inner，类随之移除，CM 选字恢复可见。
+ */
+const isCodeInnerBlockDrag = computed(() => {
+  const drag = selection?.codeInnerDrag.value
+  return !!drag && drag.phase === 'block' && drag.blockId === blockId.value
 })
 const handler = computed(() => getHandler(block.value.type))
 
@@ -978,6 +987,21 @@ function onEntryClick(e: MouseEvent) {
   showEntryMenu(anchorEl)
 }
 
+/**
+ * 块左侧通用复制按钮：对当前块（含子树）走与 Ctrl+A 全选后 Ctrl+C 完全相同的
+ * v3 块引用通道（只落 id + 顺序，粘贴时从库里解析）。传 ids 而不是改 anchorIds，
+ * 所以现有选区与色带纹丝不动。
+ */
+async function onCopyBlockClick() {
+  if (!selection) return
+  try {
+    await selection.copyToClipboard('copy', [blockId.value])
+    showCopyFeedback(editorStore.showToast, true)
+  } catch {
+    showCopyFeedback(editorStore.showToast, false)
+  }
+}
+
 // 同一时刻只开一个：别的块开菜单时，本块这份立即收起
 watch(menuOwner, (owner) => {
   if (owner !== menuToken && menuOpen.value) closeEntryMenu()
@@ -1013,7 +1037,7 @@ watch(isActive, (active) => {
 <template>
   <div
     class="block"
-    :class="[priorityClass, statusClass, { active: isActive, 'cb-selected': isSelected && !hasSelectedAncestor, 'is-collapsed': collapsed, 'is-animating': isAnimating }]"
+    :class="[priorityClass, statusClass, { active: isActive, 'cb-selected': isSelected && !hasSelectedAncestor, 'is-collapsed': collapsed, 'is-animating': isAnimating, 'is-code-inner-block-drag': isCodeInnerBlockDrag }]"
     :data-block-id="blockId"
     :style="{ '--block-indent': indentWidth, '--indent-depth': depth, '--block-entry-top': entryTop }"
   >
@@ -1043,6 +1067,19 @@ watch(isActive, (active) => {
           class="block-bullet"
           :class="{ collapsed }"
         >
+          <button
+            type="button"
+            class="block-copy-btn"
+            title="复制块"
+            aria-label="复制块"
+            @pointerdown.stop
+            @click.stop="onCopyBlockClick"
+          >
+            <Copy
+              :size="13"
+              :stroke-width="1.8"
+            />
+          </button>
           <span
             ref="entryIconEl"
             class="block-entry-icon"

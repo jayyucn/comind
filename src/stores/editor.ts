@@ -5,10 +5,13 @@ import { ref, shallowRef } from 'vue'
 import type { DateRefKind, RecurrenceRule } from '../utils/date-ref'
 import { usePanesStore } from './panes'
 
+export type ToastType = 'info' | 'warning' | 'error' | 'success'
+
 export interface ToastMessage {
   id: string
   message: string
-  type?: 'info' | 'warning' | 'error'
+  type?: ToastType
+  duration?: number
 }
 
 export const useEditorStore = defineStore('editor', () => {
@@ -383,16 +386,16 @@ export const useEditorStore = defineStore('editor', () => {
   /** Toast 提示状态 */
   const toasts = ref<ToastMessage[]>([])
 
-  function showToast(message: string, type: 'info' | 'warning' | 'error' = 'info') {
+  function showToast(message: string, type: ToastType = 'info', duration = 3000) {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-    toasts.value.push({ id, message, type })
-    
+    toasts.value.push({ id, message, type, duration })
+
     setTimeout(() => {
       const idx = toasts.value.findIndex(t => t.id === id)
       if (idx !== -1) {
         toasts.value.splice(idx, 1)
       }
-    }, 3000)
+    }, duration)
   }
 
   function removeToast(id: string) {

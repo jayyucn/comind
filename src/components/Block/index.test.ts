@@ -976,7 +976,9 @@ describe('Ctrl/Cmd+Click 不再切换整块选中', () => {
     selectionStub = {
       toggleBlock: vi.fn(),
       isBlockSelected: vi.fn(() => false),
-      startTracking: vi.fn()
+      startTracking: vi.fn(),
+      copyToClipboard: vi.fn().mockResolvedValue(undefined),
+      codeInnerDrag: { value: null }
     }
   })
 
@@ -1002,6 +1004,19 @@ describe('Ctrl/Cmd+Click 不再切换整块选中', () => {
     await wrapper.find('.block-properties').trigger('mousedown')
     expect(selectionStub.toggleBlock).not.toHaveBeenCalled()
     expect(selectionStub.startTracking).toHaveBeenCalledWith(BLOCK_ID, true)
+    wrapper.unmount()
+  })
+
+  it('左侧复制按钮 → 对当前块走 v3 通道且弹统一 toast', async () => {
+    const wrapper = mountBlock()
+    await flushPromises()
+    await wrapper.find('.block-copy-btn').trigger('click')
+    await flushPromises()
+
+    expect(selectionStub.copyToClipboard).toHaveBeenCalledWith('copy', [BLOCK_ID])
+    const toastCalls = useEditorStore().toasts
+    expect(toastCalls.length).toBeGreaterThan(0)
+    expect(toastCalls[toastCalls.length - 1].message).toBe('已复制')
     wrapper.unmount()
   })
 })

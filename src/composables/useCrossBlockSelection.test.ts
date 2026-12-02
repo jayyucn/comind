@@ -729,6 +729,25 @@ describe('useCrossBlockSelection', () => {
       expect(html).toContain(block1.id)
     })
 
+    test('显式 ids：左侧复制按钮走同通道且不改现有选区', async () => {
+      const selection = useCrossBlockSelection()
+      const pageId = 'page-1'
+
+      const selected = await blockStore.createBlock({ pageId, content: '已选' })
+      const target = await blockStore.createBlock({ pageId, content: '目标' })
+      const child = await blockStore.createBlock({ pageId, content: '子', parentId: target.id })
+      selection.anchorIds.add(selected.id)
+
+      await selection.copyToClipboard('copy', [target.id])
+
+      const refs = await writtenMimeJson()
+      expect(refs.kind).toBe('block-refs')
+      // 只复制目标子树，不包含已选块
+      expect(refs.ids).toEqual([target.id, child.id])
+      // 选区纹丝不动（按钮入口不该改 anchorIds、不闪色带）
+      expect([...selection.anchorIds]).toEqual([selected.id])
+    })
+
     test('子树完整递归：未选中的后代也进 ids（D10）', async () => {
       const selection = useCrossBlockSelection()
       const pageId = 'page-1'

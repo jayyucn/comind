@@ -17,6 +17,8 @@ import { ChevronDown, TextWrap } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 import { useTheme } from '../../../../composables/useTheme'
+import { useEditorStore } from '../../../../stores/editor'
+import { showCopyFeedback } from '../../../../utils/copy-feedback'
 import BasePopover from '../../../common/BasePopover.vue'
 import { codeCollapseState } from './code-collapse-state'
 import { codeHoverState } from './code-hover-state'
@@ -60,7 +62,7 @@ const langButtonRef = ref<HTMLButtonElement | null>(null)
 const showLangMenu = ref(false)
 const menuPosition = ref({ x: 0, y: 0 })
 const currentLang = ref(props.language || 'plain')
-const showCopied = ref(false)
+const editorStore = useEditorStore()
 const { resolvedTheme } = useTheme()
 
 /** 折叠（chevron 切换）：按 blockId 持久化到模块级 Map，本页面内组件重挂载后状态不丢失 */
@@ -390,12 +392,9 @@ function createEditor() {
 async function copyCode() {
   try {
     await navigator.clipboard.writeText(props.content)
-    showCopied.value = true
-    setTimeout(() => {
-      showCopied.value = false
-    }, 2000)
-  } catch (err) {
-    console.error('Failed to copy code:', err)
+    showCopyFeedback(editorStore.showToast, true)
+  } catch {
+    showCopyFeedback(editorStore.showToast, false)
   }
 }
 
@@ -653,24 +652,10 @@ defineExpose({ syncContent, focus, focusRange, getText, markSaved, getEditor })
         <button
           type="button"
           class="code-toolbar-btn"
-          :title="showCopied ? '已复制' : '复制'"
+          title="复制"
           @click.stop="copyCode"
         >
           <svg
-            v-if="showCopied"
-            class="copy-icon"
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path
-              d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"
-            />
-          </svg>
-          <svg
-            v-else
             class="copy-icon"
             viewBox="0 0 16 16"
             width="14"

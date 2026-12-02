@@ -152,6 +152,45 @@
   }
 }
 
+// 块左侧通用复制按钮：对当前块走 v3 块引用载荷（与全选后 Ctrl+C 同通道）。
+// 绝对定位悬到入口格左缘之外（格宽 64px，chevron 占 52..70px，按钮接在 70..88px），
+// 不占布局 —— 正文起点、入口格宽度、那五处联动几何全部不动。左侧 24px 页边留白容纳它。
+.block-copy-btn {
+  position: absolute;
+  right: 70px;
+  top: 5px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: $radius-sm;
+  background: var(--bg-base);
+  color: var(--text-tertiary);
+  // 常开指针：按钮悬在入口格之外的页边留白，祖先 `.block-row:hover` 指不到这里
+  // （指针命中留白时 hitTest 是 page-body），等行 hover 再放开 pointer-events 会死锁。
+  // 18px 热区不与任何可点元素重叠，指针一到自身即淡入。
+  opacity: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: $z-block-chrome;
+  transition: opacity var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+    color: var(--text-primary);
+    border-color: var(--border-light);
+  }
+}
+
+// 指针停在块内容上时按钮也淡入（按钮自身在格外，祖先 hover 够不到它的几何）
+.block-row:hover .block-copy-btn {
+  opacity: 1;
+}
+
 // 握把永远比字形轻一档：它是装饰性提示，不该跟类型字形抢注意力
 .block-entry-grip {
   flex-shrink: 0;
@@ -220,6 +259,7 @@
 // 甚至块左侧的浮动按钮）。!important：Block 的 scoped hover 规则带
 // [data-v] 属性，特异性更高且后注入。
 .block-root-list.is-selection-dragging .block-entry-icon,
+.block-root-list.is-selection-dragging .block-copy-btn,
 .block-root-list.is-selection-dragging .bullet-chevron,
 .block-root-list.is-selection-dragging .image-toolbar {
   opacity: 0 !important;
@@ -398,6 +438,18 @@ $block-entry-corner-height: 12px;
 .block-content > * {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+// 代码块内拖拽离开卡片、块选区接管期间：遮蔽 CM 的选区与光标，只留块选区色带。
+// CM 未启用 drawSelection，选字走原生 ::selection；两层半透明高亮叠在一起会明显更深。
+.block.is-code-inner-block-drag {
+  ::selection {
+    background: transparent;
+  }
+
+  .cm-content {
+    caret-color: transparent;
+  }
 }
 
 // ===== 分割线块（无光标叶块）=====

@@ -34,6 +34,11 @@ vi.mock('../../../../composables/useBlockRegistry', () => ({
   })),
 }))
 
+const showToastMock = vi.fn()
+vi.mock('../../../../stores/editor', () => ({
+  useEditorStore: () => ({ showToast: showToastMock }),
+}))
+
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
 
 const MockClipboard = {
@@ -233,7 +238,7 @@ describe('CodeMirrorEditor — 复制按钮', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('const x = 1;')
   })
 
-  it('复制成功后会显示已复制提示', async () => {
+  it('复制成功后走统一 toast 反馈', async () => {
     Object.assign(navigator, {
       clipboard: {
         writeText: vi.fn().mockResolvedValue(undefined),
@@ -249,8 +254,25 @@ describe('CodeMirrorEditor — 复制按钮', () => {
     await flushPromises()
     await nextTick()
 
-    // 复制成功后按钮 title 切换为「已复制」（useFakeTimers 会影响后续测试，这里不依赖它）
-    expect(buttons[2].attributes('title')).toBe('已复制')
+    expect(showToastMock).toHaveBeenCalledWith('已复制', 'success', 1500)
+  })
+
+  it('复制失败后走统一 toast 错误反馈', async () => {
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: vi.fn().mockRejectedValue(new Error('denied')),
+      },
+    })
+
+    const wrapper = mountEditor({ readonly: true })
+    await flushPromises()
+    await nextTick()
+
+    await getToolbarButtons(wrapper)[2].trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    expect(showToastMock).toHaveBeenCalledWith('复制失败', 'error', 1500)
   })
 
   it('渲染组件使用时应传递 blockId、content、language props', async () => {

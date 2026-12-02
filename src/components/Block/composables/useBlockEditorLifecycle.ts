@@ -779,9 +779,12 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     const blockType = blockStore.getBlock(blockId.value)?.type
     const isTableBlock = blockType === 'table'
     const isQueryBlock = blockType === 'query'
+    // 代码块：选字归 CodeMirror 自己（渲染态同样可拖选），comind 不启动文本拖拽。
+    // 指针离开代码卡片后由 BlockList 移交块选区（手势状态见 codeInnerDrag）。
+    const isCodeBlock = blockType === 'code'
     // 查询块同理：块内是完整的查询视图（表格 / 看板 / 日历），拖拽与点击归视图自身，
     // 与跨块文本选区并存会互相覆盖（表格块的既有理由逐条适用）。
-    const ownsInnerDrag = isTableBlock || isQueryBlock
+    const ownsInnerDrag = isTableBlock || isQueryBlock || isCodeBlock
     // .block-link 与 .rel-type-label 与 .date-ref 与 .block-tag 都由 handleContentClick 处理点击，
     // 不要让 mousedown 触发激活导致 BulletRender 被替换、
     // 进而让后续 click 事件落在新挂载的 Editor 上。
@@ -834,6 +837,13 @@ export function useBlockEditorLifecycle(options: UseBlockEditorLifecycleOptions)
     // 也不阻断事件），故单击语义保持原样。
     if (editorStore.activeBlockId !== blockId.value) {
       editorStore.setClickCoords(e.clientX, e.clientY)
+    }
+
+    // 代码块正文按下：只记手势起点（选字由 CodeMirror 处理）。落在 header / 行号槽 /
+    // 滚动条上不布防——那些位置不是正文，也不是一次拖选。
+    if (isCodeBlock && selection && target.closest('.cm-content')) {
+      selection.startCodeInnerDrag(blockId.value, { x: e.clientX, y: e.clientY })
+      return
     }
 
     if (selection && !ownsInnerDrag) {

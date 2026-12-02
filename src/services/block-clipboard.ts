@@ -169,16 +169,17 @@ export async function readOsClipboardInternalJson(): Promise<string> {
   return ''
 }
 
-/** execCommand 兜底（Tauri / 无剪贴板权限环境）：每个落盘路径的最后一级 */
-function copyViaExecCommand(text: string): void {
+/** execCommand 兜底（Tauri / 无剪贴板权限环境）：每个落盘路径的最后一级；返回是否成功 */
+function copyViaExecCommand(text: string): boolean {
   const textarea = document.createElement('textarea')
   textarea.value = text
   textarea.style.position = 'fixed'
   textarea.style.opacity = '0'
   document.body.appendChild(textarea)
   textarea.select()
-  document.execCommand('copy')
+  const ok = document.execCommand('copy')
   document.body.removeChild(textarea)
+  return ok
 }
 
 /**
@@ -187,7 +188,7 @@ function copyViaExecCommand(text: string): void {
  * 三个载荷由调用方给全 —— v2（整棵子树）与 v3（id 引用）共用这条降级链，
  * 差别只在 JSON 形状与 HTML 里那行注释。
  */
-export async function writeClipboardEntries(json: string, text: string, html: string): Promise<void> {
+export async function writeClipboardEntries(json: string, text: string, html: string): Promise<boolean> {
   // 类型名按「带 web 前缀 → 裸 MIME」依次尝试：前者是 Chromium 唯一接受的自定义格式写入口径，
   // 后者留给不认 `web ` 前缀的实现。两次都失败才退到纯文本。
   for (const type of [COMIND_CLIPBOARD_TYPE, COMIND_BLOCK_MIME]) {
@@ -198,7 +199,7 @@ export async function writeClipboardEntries(json: string, text: string, html: st
         'text/html': new Blob([html], { type: 'text/html' }),
       })
       await navigator.clipboard.write([item])
-      return
+      return true
     } catch {
       // 该类名不被接受 → 试下一个
     }
@@ -206,32 +207,33 @@ export async function writeClipboardEntries(json: string, text: string, html: st
   // 降级 1：仅纯文本（内部粘贴不可用，外部可读）
   try {
     await navigator.clipboard.writeText(text)
-    return
+    return true
   } catch {
     // 降级 2：execCommand 兜底
   }
-  copyViaExecCommand(text)
+  return copyViaExecCommand(text)
 }
 
-/** 落盘：自定义 MIME（JSON 载荷）+ text/plain 兜底，失败逐级降级。 */
-export async function writeClipboardPayload(payload: BlockClipboardPayload): Promise<void> {
+/** 落盘：自定义 MIME（JSON 载荷）+ text/plain 兜底，失败逐级降级；返回是否真正写入成功。 */
+export async function writeClipboardPayload(payload: BlockClipboardPayload): Promise<boolean> {
   const json = JSON.stringify(payload)
   const text = payloadToPlainText(payload)
   // 标记只加在剪贴板落盘的那一份上，`payloadToHtml` 保持纯渲染（外部粘贴面不受影响）
   const html = COMIND_HTML_MARKER + payloadToHtml(payload)
-  await writeClipboardEntries(json, text, html)
+  return writeClipboardEntries(json, text, html)
 }
 
 /** 纯文本落盘：navigator.clipboard 优先，失败降级 execCommand（Tauri / 无权限环境）。
- *  表格范围复制用它把 TSV 送到系统剪贴板，与块复制的降级链保持一致。 */
-export async function writePlainTextToClipboard(text: string): Promise<void> {
+ *  表格范围复制用它把 TSV 送到系统剪贴板，与块复制的降级链保持一致。
+ *  返回是否真正写入成功 —— 两级都失败时反馈层据此弹「复制失败」。 */
+export async function writePlainTextToClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
-    return
+    return true
   } catch {
     // 降级：execCommand 兜底
   }
-  copyViaExecCommand(text)
+  return copyViaExecCommand(text)
 }
 
 /**

@@ -83,7 +83,7 @@ defineExpose({
     :group="{ name: 'blocks-' + pageId, pull: true, put: true }"
     :sort="true"
     handle=".block-bullet"
-    filter=".bullet-chevron"
+    filter=".bullet-chevron, .block-copy-btn"
     :prevent-on-filter="false"
     :fallback-tolerance="5"
     :animation="300"

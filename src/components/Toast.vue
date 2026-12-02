@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { Info, X } from 'lucide-vue-next'
 
+export type ToastType = 'info' | 'warning' | 'error' | 'success'
+
 export interface ToastMessage {
   id: string
   message: string
-  type?: 'info' | 'warning' | 'error'
+  type?: ToastType
+  duration?: number
 }
 
 defineProps<{
@@ -90,6 +93,10 @@ function dismiss(id: string) {
 
 .toast-item--error {
   border-left: 3px solid #EF4444;
+}
+
+.toast-item--success {
+  border-left: 3px solid var(--success);
 }
 
 .toast-message {

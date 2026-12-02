@@ -10,6 +10,7 @@ import { useFieldValueStore } from '../../../stores/fieldValue'
 import { usePageStore } from '../../../stores/pages'
 import type { Block, BlockClipboardOp, BlockClipPayload } from '../../../types/block'
 import { getPrevSibling } from '../../../utils/block-helpers'
+import { showCopyFeedback } from '../../../utils/copy-feedback'
 import { decodeFieldValueData } from '../../../utils/field-value-codec'
 import { webLinkUrlOf } from '../../../utils/web-link'
 import { webLinkChipMarkdown } from '../../../utils/web-link-chip'
@@ -108,9 +109,9 @@ export function useBlockMenuActions(
    * 复制整块进块级剪贴板：子树 + 字段值随行（视图配置不在这里搬，见 afterPaste）。
    * `op` 是载荷意图：只有 `'cut'` 才允许粘贴时把源块搬走（ADR-0025 D4b）。
    */
-  async function writeBlockPayload(op: 'cut' | 'copy'): Promise<void> {
+  async function writeBlockPayload(op: 'cut' | 'copy'): Promise<boolean | undefined> {
     const block = currentBlock.value
-    if (!block) return
+    if (!block) return undefined
     const payload = serializeBlocks(
       [block],
       {
@@ -119,11 +120,11 @@ export function useBlockMenuActions(
       },
       op,
     )
-    await writeClipboardPayload(payload)
+    return writeClipboardPayload(payload)
   }
 
   async function copyBlock(): Promise<void> {
-    await writeBlockPayload('copy')
+    showCopyFeedback(editorStore.showToast, await writeBlockPayload('copy') === true)
   }
 
   async function deleteBlock(): Promise<void> {
